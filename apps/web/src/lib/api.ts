@@ -19,6 +19,11 @@ export function isNetworkError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 0;
 }
 
+/** Transient backend/pool/gateway failure; the session is still valid. */
+export function isServiceUnavailable(error: unknown): boolean {
+  return error instanceof ApiError && [502, 503, 504].includes(error.status);
+}
+
 type RequestOptions = {
   method?: string;
   body?: unknown;

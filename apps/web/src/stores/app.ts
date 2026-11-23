@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Folder, Note, NoteSummary, Tag } from '@360note/shared';
-import { api, ApiError, isNetworkError } from '../lib/api';
+import { api, ApiError, isNetworkError, isServiceUnavailable } from '../lib/api';
 import {
   cacheNote,
   cacheWorkspace,
@@ -318,12 +318,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } catch (error) {
       const network = !navigator.onLine || isNetworkError(error);
+      const transient = isServiceUnavailable(error);
       set({
         loadingList: false,
         offline: network,
         syncState: network ? 'offline' : 'error',
-        syncMessage: network ? translate('离线') : null,
-        listError: cached ? null : (error as Error).message,
+        syncMessage: network ? translate('离线') : transient ? (error as Error).message : null,
+        listError: cached || transient ? null : (error as Error).message,
         initializedWorkspace: workspaceId,
       });
     }
@@ -442,6 +443,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           hasMore: false,
           serverOffset: merged.length,
         });
+      } else if (isServiceUnavailable(error)) {
+        set({ loadingList: false, listError: null, syncState: 'error', syncMessage: (error as Error).message });
       } else {
         set({ loadingList: false, listError: (error as Error).message });
       }
@@ -488,7 +491,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
       }
     } catch (error) {
-      set({ loadingList: false, listError: (error as Error).message });
+      if (isServiceUnavailable(error)) {
+        set({ loadingList: false, listError: null, syncState: 'error', syncMessage: (error as Error).message });
+      } else {
+        set({ loadingList: false, listError: (error as Error).message });
+      }
     }
   },
 
@@ -586,6 +593,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           set({ loadingNote: false, note: null });
           toast('error', translate('无法加载笔记'), translate('你正在离线，且这篇笔记没有本地缓存。'));
         }
+      } else if (isServiceUnavailable(error)) {
+        set({ loadingNote: false, syncState: 'error', syncMessage: (error as Error).message });
+        toast('error', translate('服务暂时不可用'), (error as Error).message);
       } else {
         set({ loadingNote: false, note: null });
         toast('error', translate('找不到这篇笔记'), (error as Error).message);

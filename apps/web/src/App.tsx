@@ -90,10 +90,27 @@ export default function App() {
       void useAppStore.getState().flushOutbox();
     };
     const onOffline = () => useAppStore.getState().setOffline(true);
+    let confirming = false;
     const onUnauthorized = () => {
-      localStorage.removeItem('nh-auth-cache');
-      useAppStore.getState().reset();
-      useAuthStore.setState({ user: null, workspaces: [], status: 'anonymous' });
+      if (confirming) return;
+      confirming = true;
+      // A single 401 is not proof that the session is gone: it can be a
+      // transient backend/pool failure. Confirm with the auth endpoint before
+      // destroying the cached session, otherwise an editing session is lost.
+      void fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })
+        .then((response) => {
+          if (response.status === 401) {
+            localStorage.removeItem('nh-auth-cache');
+            useAppStore.getState().reset();
+            useAuthStore.setState({ user: null, workspaces: [], status: 'anonymous' });
+          }
+        })
+        .catch(() => {
+          /* network/5xx: keep the cached session and let the next request retry */
+        })
+        .finally(() => {
+          confirming = false;
+        });
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);

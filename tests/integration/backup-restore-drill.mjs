@@ -255,7 +255,7 @@ async function main() {
 
   // Direct idempotency/verification check using the same data directory.
   const { createBackup } = await import('../../apps/server/dist/services/backups.js');
-  const { one, closePool } = await import('../../apps/server/dist/db.js');
+  const { one, closePools } = await import('../../apps/server/dist/db.js');
   const userRow = await one('SELECT id FROM users WHERE lower(email) = lower($1)', [email]);
   const idempotentJob = crypto.randomUUID();
   await queryJob(idempotentJob, workspace.id, userRow.id);
@@ -264,7 +264,7 @@ async function main() {
   assert.equal(second.id, first.id, 'same job id must return the same backup');
   const rows = await one('SELECT count(*)::int AS count FROM backups WHERE job_id = $1', [idempotentJob]);
   assert.equal(rows.count, 1);
-  await closePool();
+  await closePools();
   console.log('PASS  backup job idempotency returns one verified archive');
 }
 

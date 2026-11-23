@@ -6,6 +6,31 @@
 
 ---
 
+## 2026-11-23 · 修复编辑中被踢回登录页（0.3.3）
+
+### 现象与证据
+
+- 用户 `artist@88.com` 正在编辑工作区 `威极特工作空间`，12:52:29 突然被送到登录页，12:52:48 重新登录。
+- 服务端日志：`/api/notes`、`/api/folders` 同时报 `pg-pool: timeout exceeded when trying to connect`；随后 5 条 `failed to resolve authentication`。
+- 12:08:22 也有一次公共分享附件请求出现同样的连接超时，说明是间歇性主连接池/数据库 I/O 阻塞。
+
+### 根因链
+
+1. 主连接池被慢查询/IO 阻塞占满，`connectionTimeoutMillis=5s` 到期。
+2. `auth` 钩子捕获解析异常后把 `request.auth` 设为 `null`，路由 `requireAuth` 返回 **401**。
+3. 前端 `nh:unauthorized` 立即清空 `nh-auth-cache`、重置应用并跳转登录页。
+
+### 修复
+
+- 新增认证专用池 `authPool`（max 4），会话/API token 解析与主池隔离。
+- 连接超时重试一次；仍失败返回 503 `SERVICE_UNAVAILABLE`，不再 401。
+- 前端 401 先用 `/api/auth/me` 确认，503/5xx/网络失败保留会话；bootstrap 对 503 重试 3 次。
+- 503 时 `openNote`/列表刷新/加载更多保留当前笔记与列表。
+- 主池 max 30、连接超时 10s；PG 开启 `wal_compression`、`max_wal_size=2GB`、`checkpoint_timeout=15min` 等降低检查点 I/O 尖峰。
+- 新增 auth 503/401 单测、前端瞬时错误分类单测；用临时 PG 实例实测停库后带 Cookie 返回 503、无 Cookie 返回 401。
+
+---
+
 ## 2026-11-15 · 纠正加密空间图标语义（0.3.2）
 
 - 3.1 把“人+锁”误当成工作区固定图标，隐藏了 emoji 选择并加了说明条；用户指出 `UserLock` 只是**类型指示**，不是工作区图标。

@@ -1923,6 +1923,7 @@ const en: Record<string, string> = {
   "使用上方“创建空间”即可创建团队空间或加密空间。": "Use “Create space” above to create a team or encrypted space.",
   "空间与成员": "Spaces and members",
   "个人、团队、加密空间与成员": "Personal, team and encrypted spaces, members and roles",
+  "服务暂时不可用": "Service temporarily unavailable",
 };
 
 export type Translate = (zh: string, vars?: Record<string, string | number>) => string;

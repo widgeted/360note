@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
 import { config } from './config.js';
-import { one, query } from './db.js';
+import { authPool, isPoolConnectTimeout, one } from './db.js';
 import { randomToken, sha256 } from './lib/crypto.js';
 import { errors } from './lib/errors.js';
 import type { AuthContext, DbSession, DbUser } from './lib/users.js';
@@ -56,11 +56,13 @@ async function resolveBearer(request: FastifyRequest): Promise<AuthContext | nul
     scopes: string[];
     expires_at: Date | null;
     revoked_at: Date | null;
-  }>('SELECT id, user_id, scopes, expires_at, revoked_at FROM api_tokens WHERE token_hash = $1', [tokenHash]);
+  }>('SELECT id, user_id, scopes, expires_at, revoked_at FROM api_tokens WHERE token_hash = $1', [tokenHash], authPool);
   if (!row || row.revoked_at || (row.expires_at && row.expires_at < new Date())) return null;
-  const user = await one<DbUser>('SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NULL', [row.user_id]);
+  const user = await one<DbUser>('SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NULL', [row.user_id], authPool);
   if (!user) return null;
-  void query('UPDATE api_tokens SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval \'1 minute\')', [row.id]).catch(() => {});
+  void authPool
+    .query('UPDATE api_tokens SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval \'1 minute\')', [row.id])
+    .catch(() => {});
   setRequestIdentity({ userId: user.id });
   return { user, session: null, tokenId: row.id, tokenScopes: row.scopes ?? [] };
 }
@@ -72,16 +74,31 @@ async function resolveSession(request: FastifyRequest): Promise<AuthContext | nu
   const row = await one<DbSession & { user_id: string }>(
     `SELECT * FROM sessions WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()`,
     [tokenHash],
+    authPool,
   );
   if (!row) return null;
-  const user = await one<DbUser>('SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NULL', [row.user_id]);
+  const user = await one<DbUser>('SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NULL', [row.user_id], authPool);
   if (!user) return null;
-  void query(
-    `UPDATE sessions SET last_seen_at = now() WHERE id = $1 AND last_seen_at < now() - interval '5 minutes'`,
-    [row.id],
-  ).catch(() => {});
+  void authPool
+    .query(
+      `UPDATE sessions SET last_seen_at = now() WHERE id = $1 AND last_seen_at < now() - interval '5 minutes'`,
+      [row.id],
+    )
+    .catch(() => {});
   setRequestIdentity({ sessionId: row.id, userId: user.id });
   return { user, session: row };
+}
+
+async function resolveAuthWithRetry(request: FastifyRequest): Promise<AuthContext | null> {
+  try {
+    return (await resolveBearer(request)) ?? (await resolveSession(request));
+  } catch (error) {
+    // A busy main pool must not be confused with an invalid session. Retry a
+    // pool checkout once; if it still fails, report 503 instead of 401.
+    if (!isPoolConnectTimeout(error)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return (await resolveBearer(request)) ?? (await resolveSession(request));
+  }
 }
 
 export default fp(async function authPlugin(app: FastifyInstance) {
@@ -101,10 +118,12 @@ export default fp(async function authPlugin(app: FastifyInstance) {
     }
 
     try {
-      request.auth = (await resolveBearer(request)) ?? (await resolveSession(request));
+      request.auth = await resolveAuthWithRetry(request);
     } catch (error) {
+      // Do NOT turn a database/pool failure into 401: the client would wipe a
+      // perfectly valid session and kick the user out of the editor.
       app.log.error({ error }, 'failed to resolve authentication');
-      request.auth = null;
+      throw errors.serviceUnavailable('认证服务暂时不可用，请稍后重试');
     }
     const vaultHeader = request.headers['x-360note-vault'];
     if (typeof vaultHeader === 'string' && vaultHeader.length <= 200) {

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { User, Workspace } from '@360note/shared';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, isServiceUnavailable } from '../lib/api';
 import { getLocale } from '../lib/i18n';
 import { clearSensitiveLocalData, setLocalWritesEnabled } from '../lib/offline';
 import { applyTheme, type ThemePreference } from '../lib/theme';
@@ -114,30 +114,42 @@ export const useAuthStore = create<AuthState>((set) => ({
   error: null,
 
   bootstrap: async () => {
-    try {
-      const response = await api.get<AuthResponse>('/api/auth/me');
-      await applyAuth(response);
-      set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', error: null });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        clearCachedAuth();
-        useAppStore.getState().reset();
-        set({ user: null, workspaces: [], status: 'anonymous', error: null });
-      } else {
-        // Offline/PWA: keep the cached identity so local notes remain available.
-        const cached = readCachedAuth();
-        if (cached) {
-          set({
-            user: cached.user,
-            workspaces: cached.workspaces,
-            instance: cached.instance,
-            status: 'authenticated',
-            error: 'offline',
-          });
-        } else {
-          set({ status: 'anonymous', error: (error as Error).message });
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await api.get<AuthResponse>('/api/auth/me');
+        await applyAuth(response);
+        set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', error: null });
+        return;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          clearCachedAuth();
+          useAppStore.getState().reset();
+          set({ user: null, workspaces: [], status: 'anonymous', error: null });
+          return;
         }
+        lastError = error;
+        // A transient database/gateway failure must not bounce a valid
+        // browser session to the login page. Retry a few times first.
+        if (isServiceUnavailable(error) && attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+          continue;
+        }
+        break;
       }
+    }
+    // Offline/PWA: keep the cached identity so local notes remain available.
+    const cached = readCachedAuth();
+    if (cached) {
+      set({
+        user: cached.user,
+        workspaces: cached.workspaces,
+        instance: cached.instance,
+        status: 'authenticated',
+        error: 'offline',
+      });
+    } else {
+      set({ status: 'anonymous', error: (lastError as Error | null)?.message });
     }
   },
 

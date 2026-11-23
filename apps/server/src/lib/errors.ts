@@ -22,6 +22,7 @@ export const errors = {
   tooMany: (message = '操作过于频繁，请稍后再试') => new AppError(429, 'TOO_MANY_REQUESTS', message),
   payloadTooLarge: (message = '文件过大') => new AppError(413, 'PAYLOAD_TOO_LARGE', message),
   internal: (message = '服务器内部错误') => new AppError(500, 'INTERNAL_ERROR', message),
+  serviceUnavailable: (message = '服务暂时不可用，请稍后重试') => new AppError(503, 'SERVICE_UNAVAILABLE', message),
 };
 
 export function errorPayload(error: unknown): { error: { code: string; message: string; details?: unknown } } {

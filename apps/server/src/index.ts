@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { config, ensureDataDirs } from './config.js';
 import { migrate } from './migrate.js';
 import { validateCryptoConfig } from './lib/crypto.js';
-import { closePool, one } from './db.js';
+import { closePools, one } from './db.js';
 import { AppError, errorPayload } from './lib/errors.js';
 import { localizeMessage, requestLanguage } from './lib/i18n.js';
 import authPlugin from './auth.js';
@@ -367,7 +367,7 @@ async function start() {
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'shutting down');
     await app.close();
-    await closePool();
+    await closePools();
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));

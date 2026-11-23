@@ -3,17 +3,43 @@ import { config } from './config.js';
 
 const { Pool } = pg;
 
-export const pool = new Pool({
+const baseOptions = {
   connectionString: config.databaseUrl,
-  max: 20,
   idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000,
+};
+
+/**
+ * Main pool. Auth resolution uses a separate small pool so a burst of
+ * expensive requests can never turn "database busy" into "logged out".
+ */
+export const pool = new Pool({
+  ...baseOptions,
+  max: 30,
+  connectionTimeoutMillis: 10_000,
   application_name: '360note',
 });
 
-pool.on('error', (error) => {
-  console.error('[db] idle client error', error);
+/** Dedicated pool for session/API-token resolution and health checks. */
+export const authPool = new Pool({
+  ...baseOptions,
+  max: 4,
+  connectionTimeoutMillis: 5_000,
+  application_name: '360note-auth',
 });
+
+for (const entry of [
+  ['main', pool],
+  ['auth', authPool],
+] as const) {
+  entry[1].on('error', (error) => {
+    console.error(`[db] ${entry[0]} idle client error`, error);
+  });
+}
+
+/** True when pg-pool failed to check out a client (pool busy or connect stall). */
+export function isPoolConnectTimeout(error: unknown): boolean {
+  return error instanceof Error && /timeout exceeded when trying to connect/i.test(error.message);
+}
 
 export type Queryable = Pick<pg.PoolClient, 'query'>;
 
@@ -59,6 +85,6 @@ export async function transaction<T>(fn: (client: pg.PoolClient) => Promise<T>):
   }
 }
 
-export async function closePool(): Promise<void> {
-  await pool.end();
+export async function closePools(): Promise<void> {
+  await Promise.all([pool.end(), authPool.end()]);
 }

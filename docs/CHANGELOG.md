@@ -3,6 +3,32 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] — 2026-11-23
+
+修复编辑中被意外踢回登录页的会话丢失问题。
+
+### Root cause
+
+- 12:52:29 出现 `pg-pool` “timeout exceeded when trying to connect”（主连接池被慢查询/IO 阻塞占满），认证解析拿不到会话。
+- `auth` 钩子把“认证解析失败”当成“未登录”，返回 **401**。
+- 前端收到 401 后立即清空 `nh-auth-cache`、重置应用并跳转登录页；本地编辑上下文丢失。
+
+### Fixed
+
+- **认证连接池隔离**：新增独立的 `authPool`（max 4），会话/API token 解析不再与笔记、搜索、备份等主池争抢连接。
+- **认证解析重试**：pg-pool 连接超时重试一次；仍失败时返回 **503 SERVICE_UNAVAILABLE**，不再返回 401。
+- **前端不再因单次 401 直接登出**：先请求 `/api/auth/me` 确认；只有确认 401 才清除会话，503/500/网络失败时保留缓存登录态。
+- **启动引导重试**：`/api/auth/me` 遇到 503 时重试 3 次，避免数据库瞬时不可用把有效 Cookie 的用户送到登录页。
+- **编辑状态保护**：`openNote` / 列表刷新 / 加载更多遇到 503 时保留当前笔记与列表，不再清空为“找不到笔记”。
+- **连接池参数**：主池 max 20→30、连接超时 5s→10s；认证池 5s。
+- **PostgreSQL  tuning**：`wal_compression=on`、`max_wal_size=2GB`、`min_wal_size=1GB`、`checkpoint_timeout=15min`、`idle_in_transaction_session_timeout=5min`、`lock_timeout=30s`、`effective_io_concurrency=2`、`maintenance_work_mem=256MB`，降低检查点 I/O 尖峰。
+
+### Tests
+
+- 新增 `apps/server/src/auth.test.ts`：数据库连接超时必须返回 503，而不是 401；无 Cookie 仍 401；会话不存在仍 401。
+- 新增 `apps/web/src/lib/api.test.ts`：503/502/504 归类为服务不可用，401 不触发登出。
+- 使用临时 PostgreSQL 实例实测：停止数据库后，带 Cookie 的请求返回 503，无 Cookie 返回 401。
+
 ## [0.3.2] — 2026-11-15
 
 纠正加密空间图标语义：`UserLock` 是空间类型指示图标，不是工作区自身图标。

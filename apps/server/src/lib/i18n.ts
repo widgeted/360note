@@ -210,6 +210,8 @@ const en: Record<string, string> = {
   "空间密码不正确": "The space password is incorrect",
   "请为加密空间设置空间密码": "Set a space password for the encrypted space",
   "这不是加密空间": "This is not an encrypted space",
+  "认证服务暂时不可用，请稍后重试": "Authentication is temporarily unavailable. Please try again in a moment.",
+  "服务暂时不可用，请稍后重试": "The service is temporarily unavailable. Please try again in a moment.",
 };
 
 const dynamic: Array<[RegExp, string]> = [

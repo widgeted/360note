@@ -84,6 +84,7 @@ Fastify API (Node.js, TypeScript)
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
+| 连接池 | 主池 max 30 / 连接超时 10s；认证专用池 max 4 / 5s，避免认证解析被慢查询饿死 |
 | `workspaces` | id, name, kind(personal/team/vault), owner_id, vault_salt, vault_key_wrapped, vault_recovery_hash, vault_recovery_wrapped, deleted_at | 个人空间 / 团队空间 / 加密空间 |
 | `workspace_unlocks` | workspace_id, user_id, session_id, token_hash, expires_at | 加密空间的短期解锁记录；密钥本身只在内存 |
 | `workspace_members` | workspace_id, user_id, role(owner/admin/editor/viewer) | 成员与角色 |
@@ -275,6 +276,7 @@ ORDER BY rank DESC, is_pinned DESC, updated_at DESC
 - 文件格式：`[version=1][iv 12][tag 16][ciphertext]`，AAD=`360note:attachment`。
 - 启用/停用对象存储时按行迁移：上传完成后才更新 `storage_key`；回迁时先写入本机并校验，再更新 `storage_key`。迁移期间新上传保持在本机，结束后补迁，避免快照遗漏。
 - 备份也用同一主密钥加密，AAD=`360note:backup`。
+- 认证解析失败（数据库/连接池不可用）返回 503 `SERVICE_UNAVAILABLE`，绝不返回 401；前端只有在 `/api/auth/me` 确认 401 后才清除会话。
 - 加密空间不使用主密钥加密正文：随机数据密钥由空间密码 scrypt 派生的 KEK 包裹；笔记/版本/附件使用该数据密钥，AES-256-GCM，AAD 绑定 workspace/note/attachment。解锁期间数据密钥只在 Node 内存，按标签页 token + 会话 + 15 分钟滑动过期保存。
 - 丢失主密钥 = 附件/备份不可读；运行手册要求离线保存密钥。
 

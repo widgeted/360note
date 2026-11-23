@@ -24,7 +24,7 @@ process.env.NOTE360_DATA_DIR = dataDir;
 process.env.NOTE360_ENV_FILE = '/tmp/opencode/nonexistent.env';
 
 const { migrate } = await import('../../apps/server/dist/migrate.js');
-const { one, query, closePool } = await import('../../apps/server/dist/db.js');
+const { one, query, closePools } = await import('../../apps/server/dist/db.js');
 const { createJob, claimJob, recoverInterruptedJobs, getJob, runJob } = await import('../../apps/server/dist/lib/jobs.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -88,7 +88,7 @@ try {
   assert.equal(byId[guarded], 'done');
   console.log('PASS  recovery fails interrupted jobs and preserves completed ones');
 } finally {
-  await closePool().catch(() => {});
+  await closePools().catch(() => {});
   if (created) {
     try {
       execFileSync('sudo', ['-u', 'postgres', 'dropdb', '--if-exists', database]);
