@@ -1,21 +1,10 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { buildJsonLd, getPageSeo, serializeJsonLd, type SeoLocale } from '@360note/shared';
 import { getLocale, useLocale } from './i18n';
 
 function brand(): string {
   return getLocale() === 'zh-CN' ? '360笔记' : '360note';
-}
-
-function defaultTitle(): string {
-  return getLocale() === 'zh-CN'
-    ? '360笔记 — 把想法留下，把知识连起来'
-    : '360note — Keep ideas, connect knowledge';
-}
-
-function defaultDescription(): string {
-  return getLocale() === 'zh-CN'
-    ? '360笔记：一个安静、快速、本地优先的笔记空间。记录想法，建立联系，发布作品。'
-    : '360note: a calm, fast, local-first notebook for ideas, knowledge and publishing.';
 }
 
 function siteOrigin(): string {
@@ -24,8 +13,6 @@ function siteOrigin(): string {
   if (host === '360biji.com' || host === 'www.360biji.com') return 'https://360biji.com';
   return window.location.origin;
 }
-
-const PUBLIC_PATHS = new Set(['/', '/about', '/privacy', '/terms']);
 
 function upsertMeta(attribute: 'name' | 'property', key: string, content: string): void {
   let element = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`);
@@ -50,20 +37,18 @@ function addLink(rel: string, href: string, hreflang?: string): void {
   document.head.appendChild(element);
 }
 
-function upsertStructuredData(canonical: string, description: string): void {
-  document.head.querySelectorAll('script[data-nh-seo-jsonld]').forEach((element) => element.remove());
+function upsertStructuredData(seo: ReturnType<typeof getPageSeo>, locale: SeoLocale): void {
+  document.head
+    .querySelectorAll(
+      'script[type="application/ld+json"][data-nh-seo], script[type="application/ld+json"][data-nh-seo-jsonld]',
+    )
+    .forEach((element) => element.remove());
+  const jsonLd = buildJsonLd(seo, { origin: siteOrigin(), locale });
+  if (!jsonLd) return;
   const script = document.createElement('script');
   script.type = 'application/ld+json';
   script.dataset.nhSeoJsonld = 'true';
-  script.textContent = JSON.stringify({
-    '@context': 'https://schema.org',
-    '@type': 'WebSite',
-    name: brand(),
-    alternateName: getLocale() === 'zh-CN' ? '360note' : '360笔记',
-    url: canonical,
-    description,
-    inLanguage: getLocale() === 'zh-CN' ? 'zh-CN' : 'en',
-  });
+  script.textContent = serializeJsonLd(jsonLd);
   document.head.appendChild(script);
 }
 
@@ -82,11 +67,15 @@ export function useDocumentTitle(
   const explicitNoindex = options?.noindex;
 
   useEffect(() => {
-    const path = location.pathname === '/' ? '/' : location.pathname.replace(/\/+$/, '');
-    const pageTitle = title ? `${title} — ${brand()}` : defaultTitle();
-    const pageDescription = description ?? defaultDescription();
-    const isPublic = PUBLIC_PATHS.has(path);
-    const noindex = explicitNoindex ?? !isPublic;
+    const pageLocale: SeoLocale = getLocale();
+    const seo = getPageSeo(location.pathname, pageLocale);
+    const noindex = explicitNoindex ?? !seo.indexable;
+    // For indexable pages the shared map is authoritative: the server rendered
+    // these exact tags for the first paint, so the client must not shorten them
+    // after hydration. Overrides only apply to private/noindex surfaces.
+    const sharedMeta = seo.indexable && explicitNoindex !== true;
+    const pageTitle = sharedMeta ? seo.title : title ? `${title} — ${brand()}` : seo.title;
+    const pageDescription = sharedMeta ? seo.description : description ?? seo.description;
     document.title = pageTitle;
 
     upsertMeta('name', 'description', pageDescription);
@@ -99,24 +88,28 @@ export function useDocumentTitle(
     upsertMeta('name', 'twitter:description', pageDescription);
 
     resetSeoLinks();
+    document.head
+      .querySelectorAll('meta[name="keywords"], meta[property="og:locale"], meta[property="og:locale:alternate"]')
+      .forEach((element) => element.remove());
     if (noindex) {
       document.head.querySelectorAll('link[rel="canonical"], link[rel="alternate"][hreflang]').forEach((element) => {
         if (!element.hasAttribute('data-nh-seo')) element.remove();
       });
+      upsertStructuredData(seo, pageLocale);
       return;
     }
 
     const origin = siteOrigin();
-    const canonical = `${origin}${path}`;
+    const canonical = `${origin}${seo.path}`;
+    if (seo.keywords.length > 0) upsertMeta('name', 'keywords', seo.keywords.join(','));
     addLink('canonical', canonical);
-    addLink('alternate', `https://360note.com${path}`, 'en');
-    addLink('alternate', `https://360biji.com${path}`, 'zh-CN');
-    addLink('alternate', `https://360note.com${path}`, 'x-default');
+    addLink('alternate', `https://360note.com${seo.path}`, 'en');
+    addLink('alternate', `https://360biji.com${seo.path}`, 'zh-CN');
+    addLink('alternate', `https://360note.com${seo.path}`, 'x-default');
     upsertMeta('property', 'og:url', canonical);
-    upsertMeta('property', 'og:locale', getLocale() === 'zh-CN' ? 'zh_CN' : 'en_US');
-    upsertMeta('property', 'og:locale:alternate', getLocale() === 'zh-CN' ? 'en_US' : 'zh_CN');
+    upsertMeta('property', 'og:locale', pageLocale === 'zh-CN' ? 'zh_CN' : 'en_US');
+    upsertMeta('property', 'og:locale:alternate', pageLocale === 'zh-CN' ? 'en_US' : 'zh_CN');
     upsertMeta('name', 'twitter:card', 'summary_large_image');
-    if (path === '/') upsertStructuredData(canonical, pageDescription);
-    else document.head.querySelectorAll('script[data-nh-seo-jsonld]').forEach((element) => element.remove());
+    upsertStructuredData(seo, pageLocale);
   }, [title, description, explicitNoindex, location.pathname, locale]);
 }

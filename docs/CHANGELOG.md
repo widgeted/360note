@@ -3,6 +3,28 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [0.3.4] — 2026-11-23
+
+增加 SEO 标签与描述，统一服务端/客户端元数据。
+
+### Added
+
+- **共享 SEO 单一来源**：新增 `packages/shared/src/seo.ts`（`getPageSeo` / `buildJsonLd` / `normalizeSeoPath`），服务端 HTML 渲染与客户端路由切换读取同一份 title/description/keywords/JSON-LD，杜绝两套文案分叉。
+- **每个公开页独立的 title/description/keywords**：`/`、`/about`、`/privacy`、`/terms` 各有中英两套文案与关键词（笔记软件、Markdown 编辑器、双向链接笔记、本地优先笔记等长尾词），不再全站复用首页文案。
+- **服务端 `meta robots`**：公开页输出 `index, follow`；私有页（`/app`、`/login`、`/register`、`/recover`、`/invite`、`/s/`、未知路径）服务端直接输出 `noindex, nofollow`，不依赖客户端 JS。
+- **服务端 `X-Robots-Tag: noindex, nofollow` 响应头**：私有与分享页额外加响应头级 noindex（分享页原有头保留）。
+- **服务端 JSON-LD**：`WebSite` + `Organization`（`/`）、`AboutPage`、`PrivacyPolicy`、`TermsOfService` 直接写进 HTML，不执行 JS 的抓取器也能读取；序列化时转义 `<` 与 U+2028/2029。
+- **`meta keywords`、`og:locale` / `og:locale:alternate`** 服务端下发（此前仅客户端注入）。
+- **noindex 页面不再输出 canonical / hreflang**：避免“canonical 指向不可索引页”的矛盾信号。
+- **CSP 覆盖最终文档**：`buildDocumentCsp` 现在按最终 HTML 计算内联脚本 sha256，服务端注入的 JSON-LD 不会被 CSP 拦截。
+- **sitemap 增加 `<lastmod>`**。
+
+### Tests
+
+- `packages/shared/src/seo.test.ts`（9 项）：路径归一化、可索引集合、双语文案差异、JSON-LD 类型与转义、noindex 返回 null。
+- `apps/server/src/lib/seo-shell.test.ts`（9 项）：中英域名 head 输出、逐页 title、私有路径 noindex 且无 canonical/hreflang/keywords/JSON-LD、head 结构完整、host 分类。
+- 根 `npm test` 现在包含 shared 工作区。
+
 ## [0.3.3] — 2026-11-23
 
 修复编辑中被意外踢回登录页的会话丢失问题。

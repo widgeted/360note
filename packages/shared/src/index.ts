@@ -1,3 +1,5 @@
+export * from './seo.js';
+
 /**
  * 360note shared contracts.
  * These types are the single source of truth shared by the API and the web client.

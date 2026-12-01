@@ -6,6 +6,28 @@
 
 ---
 
+## 2026-11-23 · 增加 SEO 标签与描述（0.3.4）
+
+### 背景
+
+用户要求“增加一些 SEO 标签和描述”。审查发现：服务端 `localizeShell` 只对首页文案做了双语区分，`/about`、`/privacy`、`/terms` 复用同一套 title/description；私有路径（`/app`、`/login`、未知路径）服务端不输出 `meta robots`，也没有 `X-Robots-Tag`；JSON-LD 只由客户端注入，非 JS 抓取器看不到；noindex 页面也照发 canonical/hreflang，信号自相矛盾。
+
+### 实现
+
+- 新增 `packages/shared/src/seo.ts`：`getPageSeo` / `buildJsonLd` / `normalizeSeoPath` / `serializeJsonLd`，服务端与客户端共用，杜绝文案分叉。
+- 每个公开页独立 title/description/keywords（中英各一套）；服务端注入 `meta robots`、`meta keywords`、`og:locale*`、canonical、hreflang、JSON-LD。
+- noindex 路径只输出 `noindex, nofollow` + `X-Robots-Tag`，不发 canonical/hreflang/keywords/JSON-LD。
+- `buildDocumentCsp(injected, body)` 按最终 HTML 计算内联脚本 sha256，JSON-LD 不被 CSP 拦截。
+- `localizeShell` / `shellSeo` 抽到 `apps/server/src/lib/seo-shell.ts` 以便单测。
+- sitemap 加 `<lastmod>`；根 `npm test` 纳入 shared 工作区。
+
+### 验证
+
+- shared 9 项 + server 23 项 + web 8 项单测全过；typecheck、构建通过。
+- 生产实测：两域名首页/关于/条款页 head 输出正确 title、keywords、canonical、hreflang、JSON-LD；`/login`、`/app`、未知路径返回 `noindex` 且无 canonical/JSON-LD。
+
+---
+
 ## 2026-11-23 · 修复编辑中被踢回登录页（0.3.3）
 
 ### 现象与证据

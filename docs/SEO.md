@@ -5,9 +5,21 @@
 ## 已配置
 
 - `robots.txt` 声明中英文 sitemap，并禁止抓取 `/app`、`/api`、登录、注册、邀请等私有路径。
-- 两套 sitemap：`/sitemap-en.xml`、`/sitemap-zh.xml`，由域名路由到 `/sitemap.xml`。
+- 两套 sitemap：`/sitemap-en.xml`、`/sitemap-zh.xml`，由域名路由到 `/sitemap.xml`，含 `lastmod`。
 - 公开页面使用 canonical、hreflang、OG/Twitter 与描述；私有页面自动 `noindex, nofollow`。
 - 公开分享页默认 `noindex`，不进入 sitemap，也不主动提交。
+
+## 元数据单一来源（v0.3.4）
+
+`packages/shared/src/seo.ts` 是 title/description/keywords/JSON-LD 的唯一来源：
+
+- `getPageSeo(path, locale)`：每个公开页（`/`、`/about`、`/privacy`、`/terms`）各有中英两套 title、description、keywords；其余路径一律 `indexable: false`。
+- `buildJsonLd(seo, {origin, locale})`：`/` → `WebSite`（含 `publisher: Organization`）、`/about` → `AboutPage`、`/privacy` → `PrivacyPolicy`、`/terms` → `TermsOfService`；noindex 页返回 `null`。
+- 服务端 `apps/server/src/lib/seo-shell.ts` 在 HTML 下发前写入：`meta robots`、`meta keywords`、`og:locale*`、canonical、hreflang、JSON-LD（`serializeJsonLd` 转义 `<` 与 U+2028/2029，CSP 按最终文档计算内联脚本哈希）。
+- noindex 路径同时输出 `X-Robots-Tag: noindex, nofollow` 响应头，且不输出 canonical/hreflang/keywords/JSON-LD。
+- 客户端 `useDocumentTitle` 读取同一模块，路由切换后覆盖为相同值，不产生第二套文案。
+
+变更文案时只改 `packages/shared/src/seo.ts`，然后 `npm test` 与 `npm run seo:indexnow`。
 
 ## IndexNow
 

@@ -31,6 +31,7 @@ import accountRoutes from './routes/account.js';
 import templateRoutes from './routes/templates.js';
 import { resumePendingOcr } from './lib/ocr.js';
 import { getSiteHeadCode } from './services/site.js';
+import { localizeShell, shellSeo } from './lib/seo-shell.js';
 import { pdfExportAvailable } from './services/export.js';
 import { recoverInterruptedJobs } from './lib/jobs.js';
 import { cleanupImportUploads, runAutoBackups } from './services/backups.js';
@@ -64,11 +65,11 @@ function readShellHtml(): string | null {
   return shellHtml;
 }
 
-function buildDocumentCsp(headCode: string): string {
+function buildDocumentCsp(headCode: string, document = headCode): string {
   const hashes = new Set<string>();
   const origins = new Set<string>();
   const scriptPattern = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-  for (const match of headCode.matchAll(scriptPattern)) {
+  for (const match of document.matchAll(scriptPattern)) {
     const attrs = match[1] ?? '';
     const body = match[2] ?? '';
     const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
@@ -116,36 +117,6 @@ function buildDocumentCsp(headCode: string): string {
   ].join('; ');
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function localizeShell(html: string, url: string, hostValue: string | undefined): string {
-  const host = (hostValue ?? '').split(',')[0].trim().toLowerCase();
-  const chinese = host.endsWith('360biji.com') || host === 'localhost' || host === '127.0.0.1';
-  const locale = chinese ? 'zh-CN' : 'en';
-  const title = chinese ? '360笔记 — 把想法留下，把知识连起来' : '360note — Keep ideas, connect knowledge';
-  const description = chinese
-    ? '360笔记：一个安静、快速、本地优先的笔记空间。记录想法，建立联系，发布作品。'
-    : '360note: a calm, fast, local-first notebook for ideas, knowledge and publishing.';
-  const origin = chinese ? 'https://360biji.com' : 'https://360note.com';
-  const path = url.split('?')[0].split('#')[0] || '/';
-  const canonical = `${origin}${path === '/' ? '/' : path.replace(/\/+$/, '')}`;
-  const manifest = chinese ? '/manifest-zh.webmanifest' : '/manifest-en.webmanifest';
-  let output = html
-    .replace(/<html lang="[^"]*"/i, `<html lang="${locale}"`)
-    .replace(/<title>[^<]*<\/title>/i, `<title>${escapeHtml(title)}</title>`)
-    .replace(/(<meta name="description" content=")[^"]*(")/i, `$1${escapeHtml(description)}$2`)
-    .replace(/(<meta property="og:title" content=")[^"]*(")/i, `$1${escapeHtml(title)}$2`)
-    .replace(/(<meta property="og:description" content=")[^"]*(")/i, `$1${escapeHtml(description)}$2`)
-    .replace(/(<meta property="og:url" content=")[^"]*(")/i, `$1${escapeHtml(canonical)}$2`)
-    .replace(/(<meta name="twitter:title" content=")[^"]*(")/i, `$1${escapeHtml(title)}$2`)
-    .replace(/(<meta name="twitter:description" content=")[^"]*(")/i, `$1${escapeHtml(description)}$2`)
-    .replace(/(<meta name="apple-mobile-web-app-title" content=")[^"]*(")/i, `$1${chinese ? '360笔记' : '360note'}$2`)
-    .replace('</head>', `  <link rel="canonical" data-nh-seo="true" href="${escapeHtml(canonical)}" />\n  <link rel="alternate" data-nh-seo="true" hreflang="zh-CN" href="https://360biji.com${path}" />\n  <link rel="alternate" data-nh-seo="true" hreflang="en" href="https://360note.com${path}" />\n  <link rel="alternate" data-nh-seo="true" hreflang="x-default" href="https://360note.com${path}" />\n  <link rel="manifest" href="${manifest}" />\n  </head>`);
-  return output.replace('<link rel="manifest" href="/manifest.webmanifest">', '');
-}
-
 async function sendAppShell(reply: FastifyReply, url: string, host?: string) {
   const html = readShellHtml();
   if (!html) return reply.status(503).send('360note web build not found');
@@ -154,7 +125,12 @@ async function sendAppShell(reply: FastifyReply, url: string, host?: string) {
   const body = injected ? localized.replace('</head>', `${injected}\n  </head>`) : localized;
   const response = reply
     .header('Cache-Control', 'no-cache, no-store, must-revalidate')
-    .header('Content-Security-Policy', buildDocumentCsp(injected));
+    .header('Content-Security-Policy', buildDocumentCsp(injected, body));
+  // Private and share surfaces carry a server-side noindex header on top of the
+  // robots meta, so non-rendering crawlers see it too.
+  if (!shellSeo(url, host).seo.indexable || url.split('?')[0].startsWith('/s/')) {
+    response.header('X-Robots-Tag', 'noindex, nofollow');
+  }
   // Share pages are capabilities, not public marketing pages. Keep them out
   // of search indexes on both domains even when Nginx serves the shell.
   if (url.split('?')[0].startsWith('/s/')) response.header('X-Robots-Tag', 'noindex');
