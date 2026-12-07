@@ -4,6 +4,7 @@ import { attachmentThumbnailUrl } from './utils';
 import TurndownService from 'turndown';
 import { gfm } from 'turndown-plugin-gfm';
 import { escapeHtml } from './utils';
+import { MARKDOWN_PARSE_OPTIONS, normalizeHardBreaks, normalizeMarkdownSource } from '@360note/shared';
 
 // Never allow data: URLs on links. They are legitimate only for images.
 DOMPurify.addHook('uponSanitizeAttribute', (_node, data) => {
@@ -82,6 +83,13 @@ turndown.addRule('imageGrid', {
   },
 });
 
+// Turndown's default `* * *` marker changes the author's `---` rule on every
+// rich -> Markdown pass. Keep the canonical three dashes.
+turndown.addRule('nhHorizontalRule', {
+  filter: 'hr',
+  replacement: () => '\n\n---\n\n',
+});
+
 turndown.addRule('taskListItems', {
   filter: (node) =>
     node.nodeName === 'LI' &&
@@ -115,13 +123,16 @@ export function htmlToMarkdown(html: string): string {
   withoutPlaceholders.querySelectorAll('li > p').forEach((paragraph) => {
     paragraph.replaceWith(...Array.from(paragraph.childNodes));
   });
-  return turndown
+  const markdown = turndown
     .turndown(withoutPlaceholders.body.innerHTML)
     // Turndown escapes brackets in inline text. Wiki links are deliberate
     // syntax, not prose punctuation, so restore them after conversion.
     .replace(/\\\[\\\[([^\]]+?)\\\]\\\]/g, '[[$1]]')
     .replace(/\n{3,}/g, '\n\n')
     .trimEnd();
+  // A soft line break and a backslash hard break render identically now, so
+  // drop the backslashes instead of accumulating them on every round trip.
+  return normalizeHardBreaks(markdown);
 }
 
 function sanitize(html: string): string {
@@ -258,7 +269,7 @@ export interface RenderedMarkdown {
 }
 
 export function renderMarkdown(markdown: string, options: { toc?: boolean; wikiLinks?: boolean } = {}): RenderedMarkdown {
-  const raw = marked.parse(markdown, { gfm: true, breaks: false, async: false }) as string;
+  const raw = marked.parse(normalizeMarkdownSource(markdown), MARKDOWN_PARSE_OPTIONS) as string;
   const clean = enhanceTaskLists(sanitize(raw), true);
   const doc = new DOMParser().parseFromString(`<div id="__root">${clean}</div>`, 'text/html');
   const root = doc.getElementById('__root')!;
@@ -320,7 +331,7 @@ export function stripDuplicateTitle(markdown: string, title: string): string {
 }
 
 export function markdownToEditorHtml(markdown: string): string {
-  const raw = marked.parse(markdown, { gfm: true, breaks: false, async: false }) as string;
+  const raw = marked.parse(normalizeMarkdownSource(markdown), MARKDOWN_PARSE_OPTIONS) as string;
   return enhanceTaskLists(sanitize(raw));
 }
 

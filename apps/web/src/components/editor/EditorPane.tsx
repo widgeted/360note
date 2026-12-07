@@ -51,7 +51,7 @@ import { saveDraft, readDraft, clearDraft, type Draft } from '../../lib/offline'
 import { subscribeNoteSaved } from '../../lib/sync';
 import { escapeHtml } from '../../lib/utils';
 import { markdownToEditorHtml, renderMarkdown, stripDuplicateTitle } from '../../lib/markdown';
-import { trimTrailingBlankLines } from '../../lib/markdown-text';
+import { trimTrailingBlankLines } from '@360note/shared';
 import { Dropdown, MenuItem } from '../Dropdown';
 import { ConfirmDialog, Modal } from '../Modal';
 import { toast } from '../../stores/toast';
@@ -61,6 +61,38 @@ import { EditorTagBar } from './EditorTagBar';
 import { ShareDialog } from './ShareDialog';
 import { SummaryDialog } from './SummaryDialog';
 import { EmptyEditorState } from './EmptyEditorState';
+
+type EditorMode = 'rich' | 'markdown';
+
+/**
+ * The mode is per note, with three fallbacks: the per-note key, the legacy
+ * global key from before modes were split per note, and finally the default
+ * format preference. Storage can be blocked or evicted (private mode, iOS
+ * storage pressure), so every access is guarded — a storage failure must fall
+ * back to the preference instead of crashing the editor.
+ */
+function readStoredMode(noteId: string | undefined): EditorMode | null {
+  try {
+    if (noteId) {
+      const perNote = localStorage.getItem(`nh-editor-mode:${noteId}`);
+      if (perNote === 'rich' || perNote === 'markdown') return perNote;
+    }
+    const legacy = localStorage.getItem('nh-editor-mode');
+    if (legacy === 'rich' || legacy === 'markdown') return legacy;
+  } catch {
+    /* storage unavailable */
+  }
+  return null;
+}
+
+function writeStoredMode(noteId: string | undefined, mode: EditorMode): void {
+  if (!noteId) return;
+  try {
+    localStorage.setItem(`nh-editor-mode:${noteId}`, mode);
+  } catch {
+    /* storage unavailable: the mode still applies for this session */
+  }
+}
 
 export function EditorPane({
   noteId,
@@ -111,9 +143,9 @@ export function EditorPane({
   const currentWorkspace = workspaces.find((workspace) => workspace.id === workspaceId);
 
   const [title, setTitle] = useState(note?.title ?? '');
-  const [content, setContent] = useState(note ? stripDuplicateTitle(note.contentMd, note.title) : '');
-  const [mode, setModeState] = useState<'rich' | 'markdown'>(
-    user?.prefs?.defaultNoteFormat === 'markdown' ? 'markdown' : 'rich',
+  const [content, setContent] = useState(note ? trimTrailingBlankLines(stripDuplicateTitle(note.contentMd, note.title)) : '');
+  const [mode, setModeState] = useState<EditorMode>(
+    () => readStoredMode(note?.id) ?? (user?.prefs?.defaultNoteFormat === 'markdown' ? 'markdown' : 'rich'),
   );
 
   // The editing mode belongs to a single note. Switching Markdown/rich text in
@@ -121,18 +153,30 @@ export function EditorPane({
   // only supplies the default for notes that have never been opened before.
   useEffect(() => {
     if (!note?.id) return;
-    const stored = localStorage.getItem(`nh-editor-mode:${note.id}`);
-    if (stored === 'rich' || stored === 'markdown') setModeState(stored);
-    else setModeState(user?.prefs?.defaultNoteFormat === 'markdown' ? 'markdown' : 'rich');
+    const stored = readStoredMode(note.id);
+    setModeState(stored ?? (user?.prefs?.defaultNoteFormat === 'markdown' ? 'markdown' : 'rich'));
     // Only re-evaluate when the note changes; changing the default must not
     // flip the mode of a note that is already open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note?.id]);
 
-  function setMode(next: 'rich' | 'markdown') {
-    if (note?.id) localStorage.setItem(`nh-editor-mode:${note.id}`, next);
+  function setMode(next: EditorMode) {
+    writeStoredMode(note?.id, next);
     setModeState(next);
   }
+
+  // Another tab may switch the mode of the open note; without this listener
+  // the stale tab keeps the old mode and can silently switch it back.
+  useEffect(() => {
+    if (!note?.id) return;
+    const key = `nh-editor-mode:${note.id}`;
+    function onStorage(event: StorageEvent) {
+      if (event.key !== key) return;
+      if (event.newValue === 'rich' || event.newValue === 'markdown') setModeState(event.newValue);
+    }
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [note?.id]);
   const [richSeed, setRichSeed] = useState(0);
   const [editorHandle, setEditorHandle] = useState<EditorHandle | null>(null);
   const editor = editorHandle?.editor ?? null;
@@ -578,8 +622,14 @@ export function EditorPane({
   async function toggleMode() {
     if (!note || readOnly) return;
     if (mode === 'rich') {
-      await saveNowRef.current('manual');
+      // The TipTap document is already serialised into `content` on every
+      // change, so the source view never waits for the network. Gating the
+      // switch on a successful save meant a failed/conflicting save silently
+      // aborted the mode switch the user just asked for.
       setMode('markdown');
+      void saveNowRef.current('manual').catch(() => {
+        /* the next edit or auto-save retries; the switch already happened */
+      });
     } else {
       setMode('rich');
       setRichSeed((value) => value + 1);
@@ -589,7 +639,7 @@ export function EditorPane({
   async function restoreDraft() {
     if (!draft) return;
     setTitle(draft.title);
-    const normalized = stripDuplicateTitle(draft.contentMd, draft.title);
+    const normalized = trimTrailingBlankLines(stripDuplicateTitle(draft.contentMd, draft.title));
     setContent(normalized);
     contentRef.current = normalized;
     titleValueRef.current = draft.title;

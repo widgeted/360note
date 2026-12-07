@@ -51,9 +51,17 @@ test('mobile: core editor controls fit without horizontal overflow', async ({ pa
   await page.waitForTimeout(700);
   const toolbar = page.locator('.editor-toolbar');
   await expect(toolbar).toBeVisible();
-  const toolbarScrolls = await toolbar.evaluate((element) => element.scrollWidth > element.clientWidth + 1);
-  expect(toolbarScrolls).toBe(true);
-  await expect(page.getByRole('button', { name: /Clear formatting|清除格式/i })).toBeVisible();
+  // The toolbar row must never exceed the viewport: it either fits its
+  // controls or scrolls inside itself, without widening the page.
+  const toolbarBox = await toolbar.boundingBox();
+  expect(toolbarBox).not.toBeNull();
+  expect(toolbarBox!.width).toBeLessThanOrEqual(390);
+  // Less frequent controls live behind "More formatting" and stay reachable.
+  const more = page.getByRole('button', { name: /More formatting|更多格式/i });
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(page.getByRole('menuitem', { name: /Clear formatting|清除格式/i })).toBeVisible();
+  await page.keyboard.press('Escape');
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   expect(overflow).toBe(false);
 });

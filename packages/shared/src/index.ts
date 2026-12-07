@@ -1,3 +1,4 @@
+export * from './markdown.js';
 export * from './seo.js';
 
 /**

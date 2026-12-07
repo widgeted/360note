@@ -6,7 +6,41 @@
 
 ---
 
-## 2026-11-23 · 增加 SEO 标签与描述（0.3.4）
+## 2026-12-07 · 修复 Markdown 模式回退与 setext 标题错乱（0.3.5）
+
+### 背景
+
+用户反馈两个问题：① 默认富文本 → 切到 Markdown 模式 → 关闭重开又变回富文本；② 平文本（分隔线写法）在富文本里变成二级标题。
+
+### 根因（已用 Playwright 在生产复现确认）
+
+1. **模式 key 不随笔记 ID 迁移**：模式存 `localStorage["nh-editor-mode:<noteId>"]`，离线新建笔记 flush 后 ID 从 `local-*` 变成服务端 ID（`nh:local-note-synced` 事件），key 没迁移 → 重开回退默认格式。
+2. **`toggleMode` 把切换挂在保存成功后**：`await saveNow('manual')` 失败/冲突时 `setMode('markdown')` 根本不执行，切换被静默吞掉。
+3. **storage 写入未加保护**：隐私模式下 `localStorage.setItem` 抛错中断切换。
+4. **setext**：`重要提示\n----------` 被 CommonMark 解析成 `<h2>重要提示</h2>`。
+5. **`breaks: false`**：Markdown 模式逐行输入在富文本里并成一段（中文无空格，像内容损坏）。
+
+### 实现
+
+- `apps/web/src/components/editor/EditorPane.tsx`：`readStoredMode`/`writeStoredMode`（try/catch + legacy `nh-editor-mode` 回退）、`toggleMode` 先切换后后台保存、跨标签页 `storage` 监听。
+- `apps/web/src/pages/AppPage.tsx`：`nh:local-note-synced` 时把模式 key 从 localId 迁移到 newId。
+- `packages/shared/src/markdown.ts`（新，单一来源）：`trimTrailingBlankLines`、`normalizeMarkdownSource`（setext 防护）、`normalizeHardBreaks`、`MARKDOWN_PARSE_OPTIONS`（`breaks: true`）。Web `lib/markdown.ts` 与服务端 `lib/markdown.ts` 共用；原 `apps/web/src/lib/markdown-text.ts` 删除。
+- `apps/web/src/lib/offline.ts`：`clearSensitiveLocalData` 增加 legacy key `nh-editor-mode`。
+- Turndown 增加 `nhHorizontalRule` 规则，`hr` 固定输出 `---`。
+
+### 关键结论
+
+- **DOMPurify 在 happy-dom 下会把 `<h1>/<h2>` 误删成纯文本**（allowlist 判定失效），富文本往返测试必须跑 jsdom：新增 `apps/web/vitest.config.ts`（`environment: 'jsdom'`），devDep `jsdom`。
+- 服务端 `renderMarkdownHtml` 原本 `breaks: false` 且不做 setext 防护，与编辑器显示不一致（导出 HTML 会把分隔线变标题）——现在两端共用 shared 配置。
+- e2e 移动端用例断言 `toolbarScrolls === true` 已过期（工具栏把控件收进“更多格式”下拉后 390px 下不再溢出），改为“工具栏不超视口 + 下拉菜单可达”。
+
+### 验证
+
+- `npm run typecheck`、`npm test`（shared 17 / server 26 / web 14）、`npm run build`、`/health` 200。
+- 集成：postgres-api、encrypted-space、jobs-recovery 全 PASS；e2e 2 passed。
+- 生产 Playwright 复现脚本：5 组 Markdown 输入往返（setext/空行分隔/hash/中文/单换行）全部符合预期；模式 rich→markdown→关闭→重开保持 markdown。
+
+
 
 ### 背景
 

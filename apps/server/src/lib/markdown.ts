@@ -1,6 +1,7 @@
 import { marked } from 'marked';
 import sanitizeHtml from 'sanitize-html';
 import { escapeHtml } from './text.js';
+import { MARKDOWN_PARSE_OPTIONS, normalizeMarkdownSource } from '@360note/shared';
 
 const ALLOWED_TAGS = [
   'a','p','br','hr','em','strong','del','s','u','code','pre','blockquote',
@@ -29,7 +30,10 @@ function imageCaption(attrs: string): string {
 }
 
 export function renderMarkdownHtml(markdown: string): string {
-  let html = marked.parse(markdown, { gfm: true, breaks: false, async: false }) as string;
+  // Same source normalization and parse options as the web editor: a note that
+  // shows a horizontal rule and hard line breaks in the app must export and
+  // share the same way instead of turning text into headings or one paragraph.
+  let html = marked.parse(normalizeMarkdownSource(markdown), MARKDOWN_PARSE_OPTIONS) as string;
   html = html.replace(/\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g, (_match, title: string, alias?: string) => {
     return `<a class="nh-wikilink" data-note-title="${escapeHtml(title.trim())}">${escapeHtml((alias || title).trim())}</a>`;
   });

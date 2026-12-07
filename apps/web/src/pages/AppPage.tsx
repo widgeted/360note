@@ -423,6 +423,18 @@ export default function AppPage() {
     function onLocalSynced(event: Event) {
       const detail = (event as CustomEvent<{ localId: string; newId: string }>).detail;
       if (!detail) return;
+      // Per-note localStorage keys are written against the offline id; carry
+      // them over to the server id so the note keeps its editor mode after
+      // the outbox flushes instead of falling back to the default format.
+      try {
+        const mode = localStorage.getItem(`nh-editor-mode:${detail.localId}`);
+        if (mode === 'rich' || mode === 'markdown') {
+          localStorage.setItem(`nh-editor-mode:${detail.newId}`, mode);
+        }
+        localStorage.removeItem(`nh-editor-mode:${detail.localId}`);
+      } catch {
+        /* storage unavailable */
+      }
       if (window.location.pathname.includes(detail.localId)) {
         navigate(`/app/note/${detail.newId}`, { replace: true });
       }

@@ -301,7 +301,9 @@ export async function clearSensitiveLocalData(): Promise<void> {
     /* CacheStorage may be unavailable */
   }
   try {
-    const keysToRemove: string[] = ['nh-auth-cache', 'nh-workspace', 'nh-guest-name', 'nh-split-enabled', 'nh-split-other'];
+    // `nh-editor-mode` is the pre-per-note global mode key; it must be cleared
+    // with the per-note ones or the next account inherits the old mode.
+    const keysToRemove: string[] = ['nh-auth-cache', 'nh-workspace', 'nh-guest-name', 'nh-split-enabled', 'nh-split-other', 'nh-editor-mode'];
     for (let index = localStorage.length - 1; index >= 0; index -= 1) {
       const key = localStorage.key(index);
       if (key?.startsWith('nh-editor-mode:') || key?.startsWith('nh-split-other:')) keysToRemove.push(key);

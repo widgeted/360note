@@ -418,7 +418,17 @@
 - `tests/manual/notification-caption-smoke.mjs`：未读通知浅绿背景/摘要折叠/展开已读、全部笔记计数稳定、编辑器 caption 可见、分享/打印 caption 居中、图片预览按钮尺寸。
 - `tests/manual/authenticated-smoke.mjs`：管理员 6 个页签、2FA 重认证、移动设置 3 列、PWA SW。
 
-## 已知技术债（0.1.40 记录）
+## 2026-12-07 编辑器模式与 Markdown 往返回归（0.3.5）
+
+- `npm run typecheck`、`npm test`：**shared 17 / server 26 / web 14 全通过**；`npm run build` 成功；`/health` 200。
+- 集成：`postgres-api`、`encrypted-space`、`jobs-recovery` **全 PASS**。
+- e2e `tests/e2e/core.spec.ts`：**2 passed**（移动端断言改为“工具栏不超 390px 视口 + 更多格式菜单可达”，旧断言 `toolbarScrolls === true` 在控件收进下拉后已过期，且与本次改动无关——stash 后原代码同样失败）。
+- 生产 Playwright 复现（临时脚本，已删除）：
+  - 模式：默认富文本 → 切 Markdown → 关闭/重开 **保持 Markdown**；切回富文本 → 关闭/重开 **保持富文本**；删除 per-note key 回退到 `defaultNoteFormat`。
+  - 往返 5 组：单换行、`Para\n---\nPara`、空行分隔分隔线、`#`/`##` 标题、`重要提示\n----------` —— **全部不再产生标题、不再合并行、分隔线稳定输出 `---`**。
+- 测试通知与测试会话已清理。
+
+
 
 - **代码块语法高亮颜色硬编码**：暂不迁移到 token，属于长期视觉技术债；如统一主题需同时检查 light/dark 两套高亮。
 - **OCR / ENEX 导入仍使用 AdmZip**：导入解析仍会把 ZIP 读入内存；工作区备份恢复已改为 yauzl 流式，导入侧后续再迁移。

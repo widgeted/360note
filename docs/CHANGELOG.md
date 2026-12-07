@@ -3,6 +3,33 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [0.3.5] — 2026-12-07
+
+修复 Markdown 模式切换丢失与“平文本变二级标题”的格式错乱。
+
+### Root cause
+
+- **模式回退**：编辑器模式按笔记存 `localStorage["nh-editor-mode:<noteId>"]`，但离线新建笔记同步后 ID 会从 `local-*` 变成服务端 ID，模式 key 没有跟着迁移，重开就回退到默认富文本；`toggleMode` 还把“切到 Markdown”挂在保存成功之后，保存失败/冲突时切换被静默吞掉；storage 被禁用（隐私模式）时 `localStorage.setItem` 直接抛错中断切换。
+- **平文本变二级标题**：CommonMark 的 setext 规则把正文下方紧贴的 `---` / `----------` 当成二级标题下划线（`重要提示\n----------` → `<h2>重要提示</h2>`），切回富文本就出现凭空多出的标题。
+- **行合并**：`marked` 用 `breaks: false` 解析，Markdown 模式下逐行输入的文本在富文本里被并成一段（中文无空格相连，看起来像内容损坏）。
+
+### Fixed
+
+- **模式切换链路**：新增 `readStoredMode`/`writeStoredMode`（带 try/catch 与 legacy 全局 key 回退）；`toggleMode` 先切换、保存改为后台执行，不再因保存失败吞掉切换；新增跨标签页 `storage` 监听，另一个标签切换模式时本标签同步；离线笔记同步后把 `nh-editor-mode:<localId>` 迁移到新 ID（`AppPage.tsx`）。
+- **setext 防护**：`normalizeMarkdownSource` 在正文与 `---` 之间补空行，让分隔线渲染为 `<hr>` 而不是标题；代码围栏、表格分隔线、列表/引用/标题行一律不动。
+- **统一换行语义**：`breaks: true` 成为全站唯一解析配置（`packages/shared/src/markdown.ts` 的 `MARKDOWN_PARSE_OPTIONS`），编辑器种子、预览、分享页、打印、服务端 HTML 导出一致；逐行输入不再被合并。
+- **往返稳定**：Turndown 的 `hr` 输出固定为 `---`（不再变成 `* * *`）；`normalizeHardBreaks` 去掉富文本 `<br>` 转回来的行尾反斜杠/双空格，避免每次往返累积。
+- **单一来源上收**：`trimTrailingBlankLines` / `normalizeMarkdownSource` / `normalizeHardBreaks` / `MARKDOWN_PARSE_OPTIONS` 移入 `packages/shared/src/markdown.ts`，服务端 `renderMarkdownHtml` 与 Web 端共用，导出 HTML 与编辑器显示一致。
+- **数据清理**：`clearSensitiveLocalData` 现在同时清除 legacy 全局 key `nh-editor-mode`，换账号不继承上一个账号的模式。
+
+### Tests
+
+- `packages/shared/src/markdown.test.ts`（10 项）：setext 防护、围栏/表格/列表/引用/标题不受影响、硬折行归一化、尾部空行。
+- `apps/web/src/lib/markdown.test.ts`（7 项，jsdom 环境）：富文本↔Markdown 往返不产生标题、不合并行、不累积反斜杠、真实标题/列表/表格/任务列表仍工作。
+- `apps/server/src/lib/markdown.test.ts`（3 项）：服务端导出与编辑器语义一致。
+- 新增 `apps/web/vitest.config.ts`（jsdom）：DOMPurify 在 happy-dom 下会误删标题标签，测试必须跑在 jsdom。
+- e2e：`tests/e2e/core.spec.ts` 移动端断言更新为“工具栏不超视口 + 更多格式菜单可达”，2 passed。
+
 ## [0.3.4] — 2026-11-23
 
 增加 SEO 标签与描述，统一服务端/客户端元数据。
