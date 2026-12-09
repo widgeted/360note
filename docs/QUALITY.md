@@ -435,3 +435,17 @@
 - **搜索 N+1 查询**：1 万篇规模下当前性能已达标，暂不重写；更大规模需改为单次聚合/物化视图。
 - **文件夹恢复丢失 position 号**：恢复后按现有排序回退，后续版本应持久化并恢复原 position。
 - **语音输入提示条闪烁风险**：理论存在，除非复现并影响核心编辑流程，暂不处理。
+
+## 2026-12-09 会话续期与设备隔离回归（0.3.6）
+
+- `npm run typecheck`、`npm test`：**shared 17 / server 31 / web 18 全通过**；`npm run build` 成功。
+- 单测新增：`apps/server/src/auth.test.ts` 续期重发 Cookie / 健康会话不动 Cookie / `shouldRenewSession` 三态 / `classifySessionDenial` 四态 / 被拒 Cookie 诊断查询；`apps/web/src/stores/auth.test.ts`（4 项）过期标记、**草稿与 `nh-last-user-id` 保留**、重新登录清标志、显式登出不算过期。
+- 新集成 `tests/integration/session-lifecycle.mjs`（临时数据库 + 独立 API 进程）**全 PASS**：
+  - 会话压到剩余 2 天 → 请求后 `expires_at` 推到 29 天以上 **且同一响应重发 Cookie**；
+  - 剩余 25 天的健康会话 → 不产生 `Set-Cookie`、到期时间不变；
+  - UA+IP 匹配的旧会话被归入设备但 `revoked_at` 为空、Cookie 仍 200；
+  - 该设备**第二次**登录仍不吊销它（`adopted_at` 保护）；
+  - 设备轮换后被替换令牌 401、最新令牌 200（原有语义未回退）。
+- 旧集成 `postgres-api`、`encrypted-space`、`jobs-recovery` 全 PASS（迁移 `019_session_adoption.sql` 幂等）。
+- 登记的可诊断性：`journalctl -u 360note | grep "session cookie rejected"` 可看到 `reason`（unknown/revoked/expired/user-unavailable）、`userId`、`expiresAt`、`path`。
+- 待人工验证：真机上“编辑中被登出”的复现已无路径（需闲置 30 天或显式吊销才会登出）；PWA 安装提示、1 万篇压测、真实 SMTP 仍按既有清单人工验证。

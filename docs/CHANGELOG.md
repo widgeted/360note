@@ -3,6 +3,32 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [0.3.6] — 2026-12-09
+
+修复“正在编辑笔记时突然被退出登录”：会话到期与设备轮换两条登出路径的根因。
+
+### Root cause
+
+- **会话在编辑中途到期**：`expires_at = created_at + 30 天` 建好后永不变化。生产取证：某会话建于 `2026-11-09T12:06:29Z`、最后活动 `12:03:59Z`、在 `12:06:29Z` 精确到期，用户 `12:06:45Z` 重新登录（全库唯一一条“最后活动落在到期前 10 分钟内”的会话）。会话一旦过期，所有请求 401 → 前端确认后清缓存身份 → `Protected` 跳登录页 → 编辑器卸载；服务端不留任何痕迹，无法排查。
+- **Cookie 与数据库各走各的**：即使续了数据库，浏览器 Cookie 的 `Max-Age` 仍从登录那一刻倒计时，会成为下一处同款故障。
+- **设备轮换误伤**：0.2.7 之前的会话没有 `device_id`，只能靠 User-Agent + IP 归入设备（启发式），随后 `createSession` 又吊销该设备下**所有**会话——包括刚归入的那条。同网络同 UA 的另一个浏览器（同一浏览器的两个配置、共享出口的两台机器）会因此被登出；且被归入的会话从此带上该设备 id，该设备的**下一次**登录还会再把它吊销一次。生产有 2 个账户处于该暴露面（含反馈问题的账户），32 条活跃旧会话无 `device_id`。
+- **无法定位**：会话被拒时服务端不写任何日志，“莫名登出”只能靠猜。
+
+### Fixed
+
+- **滑动续期（ADR 011）**：新增 `apps/server/src/lib/session-renewal.ts`。剩余寿命进入续期窗口（`SESSION_DAYS / 4`，默认 7 天）且活动戳超过 5 分钟时，把 `expires_at` 推到 `SESSION_DAYS` 之后；闲置会话照常到期，安全姿态不变。续期搭原有心跳写入，仍是最频繁每会话每 5 分钟一次、仍走 `authPool`。
+- **Cookie 与数据库同步续期**：同一条件下 `setSessionCookie` 重发 Cookie，两侧寿命始终一致；健康会话不产生任何 `Set-Cookie`。
+- **设备归入不再引发登出**：归入与轮换合并为一条数据修改 CTE（同一快照，归入行不可能被轮换看到），并新增 `sessions.adopted_at`（迁移 `019_session_adoption.sql`）——被归入的会话从此不参与设备轮换，但仍然聚合在同一设备行、仍可被“退出该设备”一并撤销。真正的“本设备旧令牌”照常吊销。
+- **登出可诊断**：会话 Cookie 被拒时记录原因（`unknown`/`revoked`/`expired`/`user-unavailable`）+ 用户与到期时间（不记令牌），`journalctl -u 360note | grep "session cookie rejected"` 即可定位。
+- **登录页给出解释**：新增 `sessionExpired` 状态与 `expireSession()`（App.tsx 的 401 确认统一走它），登录页显示“登录状态已过期……登录后会回到你刚才的位置，本机草稿与待同步的修改都会保留”。`expireSession` 只清身份缓存与工作区状态，**不动 IndexedDB 草稿与 outbox**，且保留 `nh-last-user-id`，同一账号重新登录不会触发 `clearSensitiveLocalData`。
+
+### Tests
+
+- `apps/server/src/auth.test.ts`（+5，共 31）：续期窗口重发 Cookie、健康会话不动 Cookie、`shouldRenewSession` 三态、`classifySessionDenial` 四态、被拒 Cookie 的诊断查询。
+- `apps/web/src/stores/auth.test.ts`（新增 4 项）：有缓存身份被 401 → `sessionExpired=true` 且草稿/`nh-last-user-id` 保留；从未登录 → 不误报过期；`expireSession` → 重新登录后标志清除且本机数据仍在；显式登出不算过期。
+- 新增 `tests/integration/session-lifecycle.mjs`（临时库 + 独立进程）：**续期推到 29 天以上并同时重发 Cookie**、健康会话不产生 `Set-Cookie`、UA+IP 归入不吊销、该设备第二次登录仍不吊销、设备轮换仍让被替换令牌 401 —— 全 PASS。
+- 回归：`npm run typecheck`、`npm test`（shared 17 / server 31 / web 18）、`npm run build`、`postgres-api`/`encrypted-space`/`jobs-recovery` 集成全 PASS。
+
 ## [0.3.5] — 2026-12-07
 
 修复 Markdown 模式切换丢失与“平文本变二级标题”的格式错乱。

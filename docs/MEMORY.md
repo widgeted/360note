@@ -6,6 +6,37 @@
 
 ---
 
+## 2026-12-09 · 编辑中被登出：会话到期与设备轮换（0.3.6）
+
+### 背景
+
+用户反馈：**正在编辑笔记时突然被退出登录**，问题很严重。生产排查：服务端当天无 503/池超时日志、无 `auth.logout` 审计、无会话被吊销记录；`artist@88.com` 的会话 `df87cc22…` 一直未吊销。
+
+与 0.3.3 是**同一用户、同一现象、不同根因**：那次是主池超时被当成 401（已由 `authPool` + 503 + 前端确认修复，本次日志里没有任何池超时/`failed to resolve authentication`，说明该修复仍然生效）；这次是会话真的到期了——到期这件事在 0.3.3 的模型里本来就是“合法 401”，前端确认逻辑只是如实执行。
+
+### 根因（生产数据取证，全库唯一命中）
+
+1. **会话在编辑中途到期**：会话建于 `2026-11-09T12:06:29.424Z`，`expires_at = +30 天 = 2026-12-09T12:06:29.423Z`，`last_seen_at = 12:03:59Z`（到期前 2.5 分钟仍在用），用户 `12:06:45.566Z` 重新登录（晚 16 秒，`login_attempts` + `auth.login` 审计 + “新的登录活动”通知齐全）。全库查询 `expires_at - last_seen_at < 10 分钟` **只有这一条**，与反馈完全吻合。
+   - 链路：会话过期 → 所有请求 401 → `App.tsx` 用 `/api/auth/me` 确认 → 清 `nh-auth-cache` + `appStore.reset()` → `Protected` 跳 `/login` → 编辑器卸载。
+   - 服务端不记任何日志 → 无法排查。
+2. **Cookie 与数据库各走各的**：Cookie `maxAge` 从登录起算，即使续了数据库，Cookie 会先到期（同一 bug 的另一扇门）。
+3. **设备轮换误伤（潜在第二条路径）**：`createSession` 先把无 `device_id` 的旧会话按 UA+IP 归入新设备，再吊销该设备全部会话——刚归入的那条也被吊销；且被归入者从此带设备 id，该设备**下一次**登录还会再吊销一次。生产 32 条活跃旧会话无 `device_id`，2 个账户同时有新旧会话（含反馈者，8 旧 + 6 新）。0.2.7 才引入设备 Cookie，之前的会话全是这种。
+
+### 实现
+
+- `apps/server/src/lib/session-renewal.ts`（新）：`sessionRenewalWindowMs()`（`SESSION_DAYS/4`，默认 7 天）、`shouldRenewSession()`、`touchSession()`。同一条件既推 `expires_at` 到 `SESSION_DAYS` 后，又在 `auth.ts` 里 `setSessionCookie` 重发 Cookie——两侧寿命必须同条件续，否则 Cookie 先到期。闲置会话永不续，安全姿态不变；仍是最频繁每会话 5 分钟一次、仍走 `authPool`。
+- `apps/server/src/services/sessions.ts`：归入 + 轮换合并成一条数据修改 CTE（同一快照，归入行不可能被轮换看到），新增 `adopted_at`（`migrations/019_session_adoption.sql`）标记归入会话，轮换加 `AND adopted_at IS NULL`。
+- `apps/server/src/auth.ts`：`resolveSession` 改为接收 `reply`（用于续期重发 Cookie）；新增 `classifySessionDenial()` 与被拒 Cookie 的 warn 日志（reason/userId/expiresAt/path，不记令牌）。
+- `apps/web/src/stores/auth.ts`：新增 `sessionExpired` + `expireSession()`（清身份缓存 + `appStore.reset()`，**不清 IndexedDB 草稿/outbox，保留 `nh-last-user-id`**）；bootstrap 401 分支按“本有缓存身份”判定过期；登录/注册/2FA/刷新/登出均复位该标志。`App.tsx` 的 401 确认统一改调 `expireSession()`。
+- `apps/web/src/pages/LoginPage.tsx` + `styles/base.css`（新增全站 `.form-notice`）+ `lib/i18n.ts`：登录页顶部提示“登录状态已过期……登录后会回到你刚才的位置，本机草稿与待同步的修改都会保留”。
+
+### 验证
+
+- 单测：`npm run typecheck`、`npm test` → **shared 17 / server 31 / web 18 全通过**（server +5：续期重发 Cookie、健康会话不动、`shouldRenewSession`、`classifySessionDenial`、诊断查询；web +4 新 `stores/auth.test.ts`：过期标记、草稿与 `nh-last-user-id` 保留、重新登录清标志、显式登出不算过期）。
+- 新集成 `tests/integration/session-lifecycle.mjs`（临时库 + 独立进程）**全 PASS**：续期推到 29 天以上并同时 `Set-Cookie`、健康会话无 `Set-Cookie`、UA+IP 归入不吊销、该设备第二次登录仍不吊销、设备轮换仍让被替换令牌 401。
+- 旧集成 `postgres-api` / `encrypted-space` / `jobs-recovery` 全 PASS；`npm run build` 成功。
+- 排查命令（下次“莫名登出”直接用）：`sudo journalctl -u 360note | grep "session cookie rejected"`；全库取证 SQL：`select u.email, s.created_at, s.expires_at, s.last_seen_at, s.revoked_at from sessions s join users u on u.id=s.user_id where s.last_seen_at is not null and extract(epoch from (s.expires_at - s.last_seen_at)) < 600`。
+
 ## 2026-12-07 · 修复 Markdown 模式回退与 setext 标题错乱（0.3.5）
 
 ### 背景

@@ -38,6 +38,8 @@ export interface DbSession {
   last_seen_at: Date;
   expires_at: Date;
   revoked_at: Date | null;
+  /** Set when the session was grouped into a device by a User-Agent + IP match. */
+  adopted_at: Date | null;
 }
 
 export interface AuthContext {

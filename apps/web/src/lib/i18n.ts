@@ -670,6 +670,7 @@ const en: Record<string, string> = {
   '登录 360note': 'Sign in to 360note',
   '欢迎回来': 'Welcome back',
   '继续你上次停下的地方。': 'Pick up where you left off.',
+  '登录状态已过期，请重新登录。登录后会回到你刚才的位置，本机草稿与待同步的修改都会保留。': 'Your session expired, so you were signed out. Sign in again to return to where you were — local drafts and unsynced edits stay on this device.',
   '创建你的空间': 'Create your space',
   '只需要一个邮箱和密码。': 'Just an email and a password.',
   '创建账户': 'Create account',

@@ -33,6 +33,13 @@ interface AuthState {
   instance: InstanceInfo | null;
   status: 'loading' | 'authenticated' | 'anonymous';
   error: string | null;
+  /**
+   * Set when this browser held a session and the server rejected it (expiry,
+   * revocation, sign-out in another tab). The login page explains what
+   * happened instead of silently swallowing the editor back to a blank form.
+   */
+  sessionExpired: boolean;
+  expireSession: () => void;
   bootstrap: () => Promise<void>;
   login: (email: string, password: string) => Promise<{ twoFactorRequired: boolean; challengeToken?: string }>;
   verifyTwoFactor: (challengeToken: string, code: string) => Promise<void>;
@@ -112,6 +119,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   instance: null,
   status: 'loading',
   error: null,
+  sessionExpired: false,
 
   bootstrap: async () => {
     let lastError: unknown = null;
@@ -119,13 +127,16 @@ export const useAuthStore = create<AuthState>((set) => ({
       try {
         const response = await api.get<AuthResponse>('/api/auth/me');
         await applyAuth(response);
-        set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', error: null });
+        set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', error: null, sessionExpired: false });
         return;
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
+          // Only a browser that still believed it was signed in counts as
+          // expired; a first-time visitor is simply anonymous.
+          const sessionExpired = readCachedAuth() !== null;
           clearCachedAuth();
           useAppStore.getState().reset();
-          set({ user: null, workspaces: [], status: 'anonymous', error: null });
+          set({ user: null, workspaces: [], status: 'anonymous', error: null, sessionExpired });
           return;
         }
         lastError = error;
@@ -168,6 +179,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       workspaces: (response as AuthResponse).workspaces,
       instance: (response as AuthResponse).instance,
       status: 'authenticated',
+      sessionExpired: false,
     });
     return { twoFactorRequired: false };
   },
@@ -175,7 +187,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   verifyTwoFactor: async (challengeToken, code) => {
     const response = await api.post<AuthResponse>('/api/auth/login/2fa', { challengeToken, code });
     await applyAuth(response);
-    set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', error: null });
+    set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', error: null, sessionExpired: false });
   },
 
   register: async (input) => {
@@ -184,7 +196,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       locale: getLocale(),
     });
     await applyAuth(response);
-    set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', error: null });
+    set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', error: null, sessionExpired: false });
     return response;
   },
 
@@ -205,14 +217,14 @@ export const useAuthStore = create<AuthState>((set) => ({
       clearCachedAuth();
     }
     useAppStore.getState().reset();
-    set({ user: null, workspaces: [], status: 'anonymous', error: null });
+    set({ user: null, workspaces: [], status: 'anonymous', error: null, sessionExpired: false });
   },
 
   refresh: async () => {
     try {
       const response = await api.get<AuthResponse>('/api/auth/me');
       await applyAuth(response);
-      set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated' });
+      set({ user: response.user, workspaces: response.workspaces, instance: response.instance, status: 'authenticated', sessionExpired: false });
     } catch {
       /* leave state as is */
     }
@@ -224,4 +236,15 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   setWorkspaces: (workspaces) => set({ workspaces }),
   clearError: () => set({ error: null }),
+  /**
+   * The server rejected a session this browser was using. Drop the cached
+   * identity and workspace state — but never the local drafts or the outbox,
+   * which are exactly what the user needs after signing back in — and flag
+   * the login page to explain the interruption.
+   */
+  expireSession: () => {
+    clearCachedAuth();
+    useAppStore.getState().reset();
+    set({ user: null, workspaces: [], status: 'anonymous', error: null, sessionExpired: true });
+  },
 }));

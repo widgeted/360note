@@ -14,20 +14,31 @@ export async function createSession(
   const expiresAt = new Date(Date.now() + config.sessionDays * 24 * 60 * 60 * 1000);
   const agent = userAgent(request);
   const ip = clientIp(request);
-  // Merge legacy sessions from the same browser/IP into this device so the
-  // settings page does not show the same machine once per login.
   if (deviceId) {
+    // One active session per browser: the device cookie is shared by every
+    // tab, so the token this login replaces can no longer be used.
+    //
+    // Legacy sessions (created before the device cookie existed) are only
+    // identifiable by User-Agent + IP, which is a heuristic — another browser
+    // on the same network with the same User-Agent matches it too. Those are
+    // adopted into this device instead (the settings page keeps showing one
+    // row per machine) and marked with adopted_at so later logins on this
+    // device never revoke them: revoking would sign an unrelated browser out
+    // in the middle of an edit. Both statements run as one data-modifying CTE
+    // over the same snapshot, so `adopted` can never feed `rotated` either —
+    // the revocation only sees rows that already carried this device id.
     await query(
-      `UPDATE sessions SET device_id = $2
-       WHERE user_id = $1 AND device_id IS NULL AND user_agent = $3 AND ip = $4 AND revoked_at IS NULL`,
+      `WITH rotated AS (
+         UPDATE sessions SET revoked_at = now()
+         WHERE user_id = $1 AND device_id = $2 AND revoked_at IS NULL AND adopted_at IS NULL
+         RETURNING id
+       ), adopted AS (
+         UPDATE sessions SET device_id = $2, adopted_at = now()
+         WHERE user_id = $1 AND device_id IS NULL AND user_agent = $3 AND ip = $4 AND revoked_at IS NULL
+         RETURNING id
+       )
+       SELECT (SELECT count(*) FROM rotated) AS rotated, (SELECT count(*) FROM adopted) AS adopted`,
       [userId, deviceId, agent, ip],
-    ).catch(() => {});
-    // One active session per browser. The device cookie is shared by every tab,
-    // so the previous token can no longer be used after the cookie rotates.
-    await query(
-      `UPDATE sessions SET revoked_at = now()
-       WHERE user_id = $1 AND device_id = $2 AND revoked_at IS NULL`,
-      [userId, deviceId],
     ).catch(() => {});
   }
   const row = await one<{ id: string }>(

@@ -100,9 +100,9 @@ export default function App() {
       void fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })
         .then((response) => {
           if (response.status === 401) {
-            localStorage.removeItem('nh-auth-cache');
-            useAppStore.getState().reset();
-            useAuthStore.setState({ user: null, workspaces: [], status: 'anonymous' });
+            // Confirmed: the session really is gone. Keep local drafts and
+            // queued edits so signing back in restores the work in progress.
+            useAuthStore.getState().expireSession();
           }
         })
         .catch(() => {

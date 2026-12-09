@@ -74,7 +74,7 @@ Fastify API (Node.js, TypeScript)
 | 表 | 关键字段 | 说明 |
 |---|---|---|
 | `users` | id, email, password_hash, role, totp_*, recovery_key_hash, prefs, templates_seeded_at, enc_* | 账户；`enc_*` 为未来 E2EE 预留，未启用 |
-| `sessions` | id, user_id, token_hash, device_id, user_agent, ip, expires_at, revoked_at | 会话；令牌哈希存储；`device_id` 来自长期设备 Cookie，用于按设备聚合 |
+| `sessions` | id, user_id, token_hash, device_id, adopted_at, user_agent, ip, expires_at, revoked_at | 会话；令牌哈希存储；`device_id` 来自长期设备 Cookie，用于按设备聚合；活跃会话按活动滑动续期，`adopted_at` 标记按 User-Agent+IP 归入设备的旧会话（不参与轮换吊销） |
 | `totp_backup_codes` | user_id, code_hash, used_at | 一次性备用码 |
 | `login_attempts` | email, ip, success, created_at | 登录审计/风控 |
 
@@ -148,9 +148,11 @@ Fastify API (Node.js, TypeScript)
 ### 3.1 会话
 
 - 注册/登录成功：`createSession()` 生成 32 字节随机 token；DB 存 SHA-256；Cookie 值原始 token。
-- 生产 Cookie 名 `__Host-nh_session`，`Secure; HttpOnly; SameSite=Lax; Path=/`，30 天。
-- 每个 `/api/*` 请求解析 Cookie/Bearer；会话过期或撤销即拒绝。
-- 会话 `last_seen_at` 最多每 5 分钟更新一次，避免写放大。
+- 生产 Cookie 名 `__Host-nh_session`，`Secure; HttpOnly; SameSite=Lax; Path=/`，默认 `SESSION_DAYS`（30 天）。
+- **活跃会话滑动续期**（ADR 011）：剩余寿命进入续期窗口（不足寿命的 1/4）时，把 `expires_at` 推到 `SESSION_DAYS` 之后，并在同一条件下重发 Cookie，使数据库与浏览器两侧同时续期；闲置会话照常到期，安全姿态不变。因此不会出现"正在编辑时会话到期被登出"。
+- 每个 `/api/*` 请求解析 Cookie/Bearer；会话过期或撤销即拒绝，且被拒绝的 Cookie 会记录原因（`unknown`/`revoked`/`expired`/`user-unavailable`），"莫名登出"可直接查日志定位。
+- 会话 `last_seen_at` 最多每 5 分钟更新一次（续期搭同一趟写入），避免写放大。
+- 设备轮换只吊销本设备此前真正持有的旧令牌；按 User-Agent+IP 归入设备的旧会话带 `adopted_at`，不参与吊销，避免把同网络同 UA 的另一个浏览器登出。
 
 ### 3.2 2FA
 

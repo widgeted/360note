@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Eye, EyeOff, Info, KeyRound } from 'lucide-react';
 import { useAuthStore } from '../stores/auth';
 import { useT } from '../lib/i18n';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
@@ -14,6 +14,7 @@ export default function LoginPage() {
   const [params] = useSearchParams();
   const login = useAuthStore((state) => state.login);
   const verifyTwoFactor = useAuthStore((state) => state.verifyTwoFactor);
+  const sessionExpired = useAuthStore((state) => state.sessionExpired);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -132,6 +133,12 @@ export default function LoginPage() {
       <h1 className="auth-heading">{t('欢迎回来')}</h1>
       <p className="auth-sub">{t('继续你上次停下的地方。')}</p>
       <form className="auth-form" onSubmit={onSubmit}>
+        {sessionExpired && (
+          <div className="form-notice" role="status">
+            <Info size={14} />
+            <span>{t('登录状态已过期，请重新登录。登录后会回到你刚才的位置，本机草稿与待同步的修改都会保留。')}</span>
+          </div>
+        )}
         <div className="field">
           <label htmlFor="login-email">{t('邮箱')}</label>
           <input

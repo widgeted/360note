@@ -383,6 +383,26 @@ textarea::placeholder {
   font-size: var(--text-sm);
 }
 
+/* Neutral informational counterpart to .form-error / .form-success: used
+   wherever the app needs to explain a state instead of reporting a failure
+   (e.g. the login page after a session was rejected). */
+.form-notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--blue-soft);
+  color: var(--blue-strong);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.form-notice svg {
+  flex: none;
+  margin-top: 2px;
+}
+
 /* Accessibility: reduced motion handled by theme attribute and media query. */
 @media (prefers-reduced-motion: reduce) {
   *,

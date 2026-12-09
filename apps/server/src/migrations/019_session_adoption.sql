@@ -1,0 +1,11 @@
+-- Sessions adopted into a device from a User-Agent + IP match.
+--
+-- Sessions created before the long-lived device cookie (0.2.7) carry no
+-- device_id, so they are recognised only by User-Agent + IP — a heuristic
+-- that also matches a *different* browser on the same network. Adoption
+-- groups them under the matching device so the settings page keeps showing
+-- one row per machine, but an adopted session must never be revoked by that
+-- device's later logins: doing so signed an unrelated browser out in the
+-- middle of an edit. `adopted_at` is what lets rotation tell "a token this
+-- browser rotated away" from "a session that was only borrowed for grouping".
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS adopted_at timestamptz;
