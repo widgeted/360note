@@ -47,6 +47,16 @@ Tool failures set `isError: true` with a human-readable Chinese message.
 `get_note` / `list_notes`. If the note changed in the meantime the call returns
 `isError` with `VERSION_CONFLICT`; re-read, merge, retry.
 
+## Share links for chat AIs
+
+When the user wants to hand a note to a chat AI that cannot use MCP:
+
+- `GET /s/<token>` — server-rendered HTML; the full note is present without JS.
+- `GET /s/<token>?format=markdown` (or `Accept: text/markdown`) — clean Markdown,
+  absolute attachment URLs, `ETag`, `X-Note-Version`, `X-Share-Permission`.
+- `GET /s/<token>?format=json` — same payload as `/api/public/shares/<token>`.
+- Password-protected shares return the gate only and Markdown 401 until unlocked.
+
 ## Transport notes
 
 - No session id is issued; every POST is independent.

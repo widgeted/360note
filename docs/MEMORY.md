@@ -6,6 +6,34 @@
 
 ---
 
+## 2026-12-12 · AI 接入体验收尾：复制即用 + 分享页可读（0.4.1）
+
+### 背景
+
+用户确认线上设置页是否更新，并追问：“创建令牌发给你就够了吗？其他 AI 怎么做？最好是复制粘贴就能完成一切。”实测线上 0.4.0：设置页已有 AI 工具卡片，但令牌弹窗只显示令牌；分享页仍是空壳 SPA，聊天型 AI 拿到链接读不到内容。
+
+### 实现
+
+- `apps/server/src/routes/shares.ts`：抽出 `loadPublicShare(token, request, { countView })`，REST GET 与分享页共用。
+- `apps/server/src/index.ts`：新增 `GET /s/:token`；扩展 `sendAppShell` 支持 title/description/og/head/body/bootstrap 覆盖；分享页 SSR 全文 + 内嵌 payload；`?format=markdown|json`、`Accept: text/markdown`；ETag、`X-Note-Version`、`X-Share-Permission`、`Link`；密码分享未解锁不泄露标题/正文。
+- `apps/server/src/lib/share-page.ts`：分享 Markdown、SSR 文章、head tags、bootstrap、og:image。
+- `apps/web/src/pages/SharePage.tsx`：读取 `#nh-share-bootstrap` 作为初始 state；有 payload 时跳过首次请求，避免闪烁；无 payload（密码分享/客户端导航）仍走 API。
+- 设置 → API：
+  - 令牌弹窗新增三段可复制内容：MCP 配置（含令牌）、发给 AI 的说明（含令牌）、CLI 登录命令。
+  - AI 工具卡片新增“查看接入说明”弹窗：MCP JSON 模板、AI 说明模板、聊天型 AI 用分享链接、CLI/Skills。
+- `llms.txt` 更新分享链接的 HTML/Markdown/JSON 格式。
+- 版本 0.4.1；ADR 012 不变。
+
+### 生产排障记录
+
+部署 0.4.1 后生产分享页仍是空壳，而直连 `127.0.0.1:8787` 正常。根因是 Nginx 的 `location ^~ /s/ { try_files $uri /s/index.html; }` 直接返回构建产物，请求从未到 Node；已改为 `proxy_pass http://127.0.0.1:8787`，并同步更新 `deploy/nginx-360note-dual-domain.conf` 两个域名块。教训：新增 Node 路由时，必须检查 Nginx 是否有更具体的 `location` 抢在 `@node` 前面。
+
+### 验证
+
+- 新集成 `tests/integration/share-ai.mjs` 全 PASS：无 JS HTML 全文、Markdown 绝对 URL/ETag/304/Accept、JSON、编辑分享、密码分享不泄露且解锁可读、缺失 404。
+- `npm run typecheck` / `npm test`：shared 17 / server 31 / web 18 / cli 5；`npm run build` 通过。
+- 线上部署后需用真实分享链接再验证一次（浏览器无 JS 视图 + curl Markdown）。
+
 ## 2026-12-11 · AI 接入：MCP / CLI / Skills（0.4.0）
 
 ### 背景

@@ -468,3 +468,19 @@
 - 安全清单：令牌仍受 `notes:read` / `notes:write` scope 与工作区角色约束；MCP 按工具校验而不是按 HTTP 方法；分享仍检查分享停用、vault、加密笔记、回收站与所有者权限；附件仍检查 `canEdit`、vault 锁定、尺寸与 MIME；全程写审计。
 - 可发现性：`GET /llms.txt` 200、`Content-Type: text/plain`；设置 → API 显示 MCP 端点；`skills/360note` 可直接复制到 `.agents/skills/360note`。
 - 待人工验证：真实 Claude Code / Codex / Cursor 客户端连接 MCP；CLI 在 macOS/Windows 终端；npm 发布尚未执行（从仓库安装）。
+
+## 2026-12-12 AI 接入体验收尾（0.4.1）
+
+- `npm run typecheck`、`npm test`：**shared 17 / server 31 / web 18 / cli 5 全通过**；`npm run build` 成功。
+- 新集成 `tests/integration/share-ai.mjs`（临时数据库 + 独立 API 进程）**全 PASS**：
+  - `/s/:token` 无 JS HTML 含完整正文、`nh-share-bootstrap`、`<link rel=alternate>`、`X-Robots-Tag: noindex`；
+  - `?format=markdown` 返回 `text/markdown`，标题/正文/绝对附件 URL 正确，`ETag` 命中返回 304，`Accept: text/markdown` 协商成功；
+  - `?format=json` 与公共 API 一致；
+  - 编辑分享通过公开 API 更新后，Markdown 立即反映；
+  - 密码分享 HTML 不含标题/正文，Markdown 返回 401，`x-share-access` 解锁后可读；
+  - 不存在的分享的机器格式返回 404。
+- 安全：分享页仍 noindex；密码分享在解锁前不泄露任何正文/标题；附件 URL 仅在内容引用时暴露；编辑仍走 `baseVersion` 乐观锁。
+- 可发现性：令牌弹窗提供含令牌的 MCP 配置、AI 说明、CLI 命令；AI 工具卡片提供接入说明弹窗；`/llms.txt` 更新分享链接机器格式。
+- 生产修复验证：Nginx `location ^~ /s/` 由静态 shell 改为反代 Node 后，`https://360note.com/s/<token>` 与 `https://360biji.com/s/<token>` 的 HTML、`?format=markdown`、`?format=json` 均返回正文；无 JS HTML 含完整 Markdown 渲染结果。
+- 设置页实测（Playwright，生产）：创建令牌弹窗包含 MCP 配置（含令牌）、AI 说明（含令牌）、CLI 命令；接入说明弹窗包含 MCP JSON 模板、聊天型 AI 用分享链接、CLI/Skills。测试令牌与测试笔记/分享已删除，未读通知已清理。
+- 待人工验证：真实聊天 AI（ChatGPT/Claude 网页版）抓取分享链接的正文；token 弹窗复制内容在目标客户端可用。

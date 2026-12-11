@@ -25,12 +25,29 @@ import { cn } from '../lib/utils';
 import { LogoLockup } from '../components/Logo';
 import { Avatar } from '../components/Avatar';
 
+function readShareBootstrap(token?: string): PublicShare | null {
+  if (typeof document === 'undefined' || !token) return null;
+  const el = document.getElementById('nh-share-bootstrap');
+  const raw = el?.textContent;
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw) as PublicShare;
+    return data && data.token === token && data.hasAccess ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function SharePage() {
   const t = useT();
   const brand = getLocale() === 'zh-CN' ? '360笔记' : '360note';
   const { token } = useParams<{ token: string }>();
-  const [share, setShare] = useState<PublicShare | null>(null);
-  const [loading, setLoading] = useState(true);
+  // The server renders the article into #root and embeds the same payload, so
+  // a JS-capable client paints the finished page immediately instead of
+  // flashing SSR content, then a spinner, then content again.
+  const [seed] = useState(() => readShareBootstrap(token));
+  const [share, setShare] = useState<PublicShare | null>(seed);
+  const [loading, setLoading] = useState(!seed);
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [unlocking, setUnlocking] = useState(false);
@@ -38,8 +55,8 @@ export default function SharePage() {
   const [commentBody, setCommentBody] = useState('');
   const [posting, setPosting] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [editContent, setEditContent] = useState('');
-  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState(seed?.note.contentMd ?? '');
+  const [editTitle, setEditTitle] = useState(seed?.note.title ?? '');
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -64,6 +81,7 @@ export default function SharePage() {
   }
 
   useEffect(() => {
+    if (seed && seed.token === token) return;
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);

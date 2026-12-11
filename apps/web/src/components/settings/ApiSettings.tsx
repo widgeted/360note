@@ -21,6 +21,7 @@ export default function ApiSettings() {
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [aiHelpOpen, setAiHelpOpen] = useState(false);
 
   useEffect(() => {
     void load();
@@ -73,6 +74,39 @@ export default function ApiSettings() {
   }
 
   const origin = window.location.origin;
+  const mcpConfig = newToken
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            '360note': {
+              type: 'http',
+              url: `${origin}/api/mcp`,
+              headers: { Authorization: `Bearer ${newToken}` },
+            },
+          },
+        },
+        null,
+        2,
+      )
+    : '';
+  const aiPrompt = newToken
+    ? `你可以通过 360note MCP 服务器访问我的笔记。\n端点：${origin}/api/mcp\n请求头：Authorization: Bearer ${newToken}\n请先调用 whoami 和 list_workspaces 了解我的空间；读取用 get_note，修改用 update_note 并带上读取到的 baseVersion；版本冲突时重新读取、合并后再写。不要修改我没有要求的笔记，也不要把令牌写进笔记。`
+    : '';
+  const cliLogin = newToken ? `360note login --token ${newToken} --url ${origin}` : '';
+  const mcpTemplate = JSON.stringify(
+    {
+      mcpServers: {
+        '360note': {
+          type: 'http',
+          url: `${origin}/api/mcp`,
+          headers: { Authorization: 'Bearer <TOKEN>' },
+        },
+      },
+    },
+    null,
+    2,
+  );
+  const promptTemplate = `你可以通过 360note MCP 服务器访问我的笔记。\n端点：${origin}/api/mcp\n请求头：Authorization: Bearer <TOKEN>\n请先调用 whoami 和 list_workspaces 了解我的空间；读取用 get_note，修改用 update_note 并带上读取到的 baseVersion；版本冲突时重新读取、合并后再写。不要修改我没有要求的笔记，也不要把令牌写进笔记。`;
   const bookmarklet = `javascript:(()=>{const u=location.href,t=document.title,s=window.getSelection()?.toString()||'';window.open('${origin}/clip?url='+encodeURIComponent(u)+'&title='+encodeURIComponent(t)+'&text='+encodeURIComponent(s),'_blank')})()`;
   const curlExample = `curl -H "Authorization: Bearer nh_xxx" \\\n  "${origin}/api/notes?workspaceId=YOUR_WORKSPACE_ID&filter=all"`;
 
@@ -193,7 +227,10 @@ export default function ApiSettings() {
           </button>
         </div>
         <p className="setting-note" style={{ marginTop: 6 }}>{t('用同一个令牌连接。只读令牌只能读取；创建、修改、分享和上传需要 notes:write。')}</p>
-        <p className="setting-note">
+        <div style={{ marginTop: 10 }}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAiHelpOpen(true)}>{t('查看接入说明')}</button>
+        </div>
+        <p className="setting-note" style={{ marginTop: 8 }}>
           {t('CLI：在仓库中构建 packages/cli 后运行 360note login --token …；Skills：skills/360note 安装到 .agents/skills/360note。')}{' '}
           <a href="/llms.txt" target="_blank" rel="noreferrer">{t('机器可读说明')}</a>
         </p>
@@ -220,7 +257,90 @@ export default function ApiSettings() {
           </button>
         </div>
         <div className="banner banner-warning" style={{ marginTop: 12 }}><KeyRound size={14} /><div>{t('不要通过邮件、聊天或截图分享令牌。')}</div></div>
+        <CopyBlock
+          label={t('MCP 配置（含令牌）')}
+          hint={t('粘贴到 AI 客户端的 MCP 设置中；这段包含令牌，只发给可信的 AI。')}
+          value={mcpConfig}
+          copiedId="new-token-mcp"
+          copied={copied}
+          onCopy={copy}
+        />
+        <CopyBlock
+          label={t('发给 AI 的说明（含令牌）')}
+          hint={t('支持 MCP 或能调用 HTTP 的 AI 可以直接按这段说明操作。')}
+          value={aiPrompt}
+          copiedId="new-token-prompt"
+          copied={copied}
+          onCopy={copy}
+        />
+        <CopyBlock
+          label={t('CLI 登录命令')}
+          value={cliLogin}
+          copiedId="new-token-cli"
+          copied={copied}
+          onCopy={copy}
+        />
+      </Modal>
+
+      <Modal
+        open={aiHelpOpen}
+        onClose={() => setAiHelpOpen(false)}
+        title={t('连接 AI 客户端')}
+        description={t('两种方式：支持 MCP 的客户端使用端点 + 令牌；聊天型 AI 使用分享链接。')}
+        size="md"
+        footer={<button type="button" className="btn btn-primary btn-sm" onClick={() => setAiHelpOpen(false)}>{t('关闭')}</button>}
+      >
+        <div className="settings-section" style={{ marginTop: 0 }}>
+          <div className="settings-section-head"><span className="settings-section-title">{t('MCP（推荐）')}</span><span className="settings-section-desc">HTTP · JSON-RPC</span></div>
+          <p className="setting-note">{t('在客户端的 MCP / 集成设置中添加远程 HTTP 服务器。Claude Code、Codex、Cursor、opencode、Cherry Studio 等通常在“MCP / 插件 / 集成”中。')}</p>
+          <CopyBlock label={t('MCP JSON（把 <TOKEN> 换成你的令牌）')} value={mcpTemplate} copiedId="help-mcp" copied={copied} onCopy={copy} />
+          <p className="setting-note">{t('支持 MCP 的客户端列表与入口会随版本变化；找不到时可在客户端搜索“Remote MCP / HTTP MCP”。')}</p>
+        </div>
+        <div className="settings-section">
+          <div className="settings-section-head"><span className="settings-section-title">{t('直接发给 AI 的说明')}</span></div>
+          <p className="setting-note">{t('把下面这段连令牌一起发给支持 MCP 或能调用 HTTP 的 AI。')}</p>
+          <CopyBlock label={t('AI 说明模板')} value={promptTemplate} copiedId="help-prompt" copied={copied} onCopy={copy} />
+        </div>
+        <div className="settings-section">
+          <div className="settings-section-head"><span className="settings-section-title">{t('聊天型 AI（不支持 MCP）')}</span></div>
+          <p className="setting-note">{t('用分享链接：打开笔记 → 分享，选择只读 / 可评论 / 可编辑，把链接发给 AI。分享页已在服务端渲染全文，AI 无需执行 JS；在链接后加 ?format=markdown 可获得 Markdown。')}</p>
+          <p className="setting-note">{t('普通聊天 AI 通常只能阅读；评论和编辑需要能发送 HTTP 请求的 Agent。')}</p>
+        </div>
+        <div className="settings-section">
+          <div className="settings-section-head"><span className="settings-section-title">{t('CLI / Skills')}</span></div>
+          <p className="setting-note">{t('脚本与终端 Agent 用 CLI；Skills 教 Agent 正确的 Markdown 与版本规则。详见仓库 docs/AI_INTEGRATION.md。')}</p>
+        </div>
       </Modal>
     </>
+  );
+}
+
+function CopyBlock({
+  label,
+  hint,
+  value,
+  copiedId,
+  copied,
+  onCopy,
+}: {
+  label: string;
+  hint?: string;
+  value: string;
+  copiedId: string;
+  copied: string | null;
+  onCopy: (value: string, id: string) => Promise<void>;
+}) {
+  const t = useT();
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div className="setting-row-title" style={{ fontSize: 13, marginBottom: 6 }}>{label}</div>
+      <div className="code-block" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 180, overflow: 'auto' }}>{value}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void onCopy(value, copiedId)}>
+          {copied === copiedId ? <Check size={12} /> : <Copy size={12} />} {copied === copiedId ? t('已复制') : t('复制')}
+        </button>
+        {hint && <span className="setting-note" style={{ margin: 0 }}>{hint}</span>}
+      </div>
+    </div>
   );
 }

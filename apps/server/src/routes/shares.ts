@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { PublicShare } from '@360note/shared';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { many, one, query } from '../db.js';
@@ -115,6 +116,115 @@ async function publicAttachments(noteId: string, content: string) {
      FROM attachments WHERE note_id = $1 AND deleted_at IS NULL ORDER BY created_at ASC`,
     [noteId],
   ).then((rows) => rows.filter((row) => referenced.has(row.id.toLowerCase())));
+}
+
+export async function loadPublicShare(
+  token: string,
+  request: FastifyRequest,
+  options: { countView?: boolean } = {},
+): Promise<{ share: ShareRow; payload: PublicShare } | null> {
+  const share = await shareByToken(token);
+  if (!share) return null;
+  const note = await one<{
+    id: string;
+    title: string;
+    content_md: string;
+    version: number;
+    updated_at: Date;
+    encrypted: boolean;
+    workspace_id: string;
+    created_by: string;
+  }>('SELECT id, title, content_md, version, updated_at, encrypted, workspace_id, created_by FROM notes WHERE id = $1 AND deleted_at IS NULL AND trashed_at IS NULL', [share.note_id]);
+  if (!note || note.encrypted) return null;
+  const access = checkAccess(request, share);
+  if (!access) {
+    return {
+      share,
+      payload: {
+        token,
+        note: { id: '', title: '', contentMd: '', updatedAt: note.updated_at.toISOString(), version: 0, encrypted: false, attachments: [] },
+        permission: share.permission,
+        requiresPassword: Boolean(share.password_hash),
+        hasAccess: false,
+        workspaceName: '',
+        expiresAt: share.expires_at?.toISOString() ?? null,
+        commentsEnabled: share.permission !== 'view',
+        authorName: '',
+        publishedAt: share.created_at.toISOString(),
+      },
+    };
+  }
+  if (options.countView !== false) {
+    await query('UPDATE share_links SET view_count = view_count + 1, last_accessed_at = now() WHERE id = $1', [share.id]).catch(() => {});
+  }
+  scheduleImageAnalysis(note.id);
+  const workspace = await one<{ name: string }>('SELECT name FROM workspaces WHERE id = $1', [note.workspace_id]);
+  const author = await one<{ display_name: string }>('SELECT display_name FROM users WHERE id = $1', [note.created_by]);
+  const attachments = await publicAttachments(note.id, note.content_md);
+  let comments: NonNullable<PublicShare['comments']> = [];
+  if (share.permission !== 'view') {
+    const rows = await many<{
+      id: string;
+      note_id: string;
+      guest_name: string | null;
+      body: string;
+      resolved: boolean;
+      created_at: Date;
+      updated_at: Date;
+    }>(
+      `SELECT id, note_id, guest_name, body, resolved, created_at, updated_at
+       FROM comments WHERE note_id = $1 AND user_id IS NULL ORDER BY created_at ASC`,
+      [note.id],
+    );
+    comments = rows.map((row) => ({
+      id: row.id,
+      noteId: row.note_id,
+      authorId: null,
+      authorName: row.guest_name ?? '访客',
+      isGuest: true,
+      body: row.body,
+      resolved: row.resolved,
+      createdAt: row.created_at.toISOString(),
+      updatedAt: row.updated_at.toISOString(),
+    }));
+  }
+  return {
+    share,
+    payload: {
+      token,
+      note: {
+        id: note.id,
+        title: note.title,
+        contentMd: rewriteAttachmentUrls(note.content_md, token),
+        updatedAt: note.updated_at.toISOString(),
+        version: note.version,
+        encrypted: false,
+        attachments: attachments.map((row) => ({
+          id: row.id,
+          noteId: row.note_id,
+          filename: row.filename,
+          mime: row.mime,
+          size: Number(row.size_bytes),
+          width: row.width,
+          height: row.height,
+          ocrStatus: 'none',
+          imageTags: Array.isArray(row.image_tags) ? row.image_tags.map(String) : [],
+          hasThumbnail: Boolean(row.has_thumbnail),
+          createdAt: row.created_at.toISOString(),
+          url: `/api/public/shares/${token}/attachments/${row.id}`,
+        })),
+      },
+      permission: share.permission,
+      requiresPassword: Boolean(share.password_hash),
+      hasAccess: true,
+      workspaceName: workspace?.name ?? '360note',
+      expiresAt: share.expires_at?.toISOString() ?? null,
+      commentsEnabled: share.permission !== 'view',
+      comments,
+      authorName: author?.display_name ?? '360note',
+      publishedAt: share.created_at.toISOString(),
+    },
+  };
 }
 
 export default async function shareRoutes(app: FastifyInstance) {
@@ -265,100 +375,9 @@ export default async function shareRoutes(app: FastifyInstance) {
 
   app.get('/api/public/shares/:token', async (request, reply) => {
     const { token } = parse(z.object({ token: z.string().min(8) }), request.params);
-    const share = await shareByToken(token);
-    if (!share) throw errors.notFound('分享链接不存在或已失效');
-    const note = await one<{
-      id: string;
-      title: string;
-      content_md: string;
-      version: number;
-      updated_at: Date;
-      encrypted: boolean;
-      workspace_id: string;
-      created_by: string;
-    }>('SELECT id, title, content_md, version, updated_at, encrypted, workspace_id, created_by FROM notes WHERE id = $1 AND deleted_at IS NULL AND trashed_at IS NULL', [share.note_id]);
-    if (!note || note.encrypted) throw errors.notFound('笔记不存在');
-    const access = checkAccess(request, share);
-    if (!access) {
-      return reply.header('Cache-Control', 'no-store').send({
-        token,
-        note: { id: '', title: '', contentMd: '', updatedAt: note.updated_at.toISOString(), version: 0, encrypted: false, attachments: [] },
-        permission: share.permission,
-        requiresPassword: Boolean(share.password_hash),
-        hasAccess: false,
-        workspaceName: '',
-        expiresAt: share.expires_at?.toISOString() ?? null,
-        commentsEnabled: share.permission !== 'view',
-        authorName: '',
-        publishedAt: share.created_at.toISOString(),
-      });
-    }
-    await query('UPDATE share_links SET view_count = view_count + 1, last_accessed_at = now() WHERE id = $1', [share.id]).catch(() => {});
-    scheduleImageAnalysis(note.id);
-    const workspace = await one<{ name: string }>('SELECT name FROM workspaces WHERE id = $1', [note.workspace_id]);
-    const author = await one<{ display_name: string }>('SELECT display_name FROM users WHERE id = $1', [note.created_by]);
-    const attachments = await publicAttachments(note.id, note.content_md);
-    let comments: unknown[] = [];
-    if (share.permission !== 'view') {
-      const rows = await many<{
-        id: string;
-        note_id: string;
-        guest_name: string | null;
-        body: string;
-        resolved: boolean;
-        created_at: Date;
-        updated_at: Date;
-      }>(
-        `SELECT id, note_id, guest_name, body, resolved, created_at, updated_at
-         FROM comments WHERE note_id = $1 AND user_id IS NULL ORDER BY created_at ASC`,
-        [note.id],
-      );
-      comments = rows.map((row) => ({
-        id: row.id,
-        noteId: row.note_id,
-        authorId: null,
-        authorName: row.guest_name ?? '访客',
-        isGuest: true,
-        body: row.body,
-        resolved: row.resolved,
-        createdAt: row.created_at.toISOString(),
-        updatedAt: row.updated_at.toISOString(),
-      }));
-    }
-    return reply.header('Cache-Control', 'no-store').send({
-      token,
-      note: {
-        id: note.id,
-        title: note.title,
-        contentMd: rewriteAttachmentUrls(note.content_md, token),
-        updatedAt: note.updated_at.toISOString(),
-        version: note.version,
-        encrypted: false,
-        attachments: attachments.map((row) => ({
-          id: row.id,
-          noteId: row.note_id,
-          filename: row.filename,
-          mime: row.mime,
-          size: Number(row.size_bytes),
-          width: row.width,
-          height: row.height,
-          ocrStatus: 'none',
-          imageTags: Array.isArray(row.image_tags) ? row.image_tags.map(String) : [],
-          hasThumbnail: Boolean(row.has_thumbnail),
-          createdAt: row.created_at.toISOString(),
-          url: `/api/public/shares/${token}/attachments/${row.id}`,
-        })),
-      },
-      permission: share.permission,
-      requiresPassword: Boolean(share.password_hash),
-      hasAccess: true,
-      workspaceName: workspace?.name ?? '360note',
-      expiresAt: share.expires_at?.toISOString() ?? null,
-      commentsEnabled: share.permission !== 'view',
-      comments,
-      authorName: author?.display_name ?? '360note',
-      publishedAt: share.created_at.toISOString(),
-    });
+    const loaded = await loadPublicShare(token, request);
+    if (!loaded) throw errors.notFound('分享链接不存在或已失效');
+    return reply.header('Cache-Control', 'no-store').send(loaded.payload);
   });
 
   app.put('/api/public/shares/:token/note', {

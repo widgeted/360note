@@ -30,9 +30,12 @@ import backupRoutes from './routes/backups.js';
 import adminRoutes from './routes/admin.js';
 import accountRoutes from './routes/account.js';
 import templateRoutes from './routes/templates.js';
+import { loadPublicShare } from './routes/shares.js';
+import { renderShareBody, renderShareBootstrap, renderShareHeadTags, renderShareMarkdown, shareDescription, shareOgImage } from './lib/share-page.js';
+import { originFromRequest } from './lib/origin.js';
 import { resumePendingOcr } from './lib/ocr.js';
 import { getSiteHeadCode } from './services/site.js';
-import { localizeShell, shellSeo } from './lib/seo-shell.js';
+import { escapeHtml, localizeShell, shellSeo } from './lib/seo-shell.js';
 import { pdfExportAvailable } from './services/export.js';
 import { recoverInterruptedJobs } from './lib/jobs.js';
 import { cleanupImportUploads, runAutoBackups } from './services/backups.js';
@@ -129,7 +132,11 @@ CLI and 360note Markdown. Copy the folder to \`.agents/skills/360note/\` or
 
 A share link looks like https://360note.com/s/<token>. It is a capability URL:
 anyone with it can read (and, if the owner allowed it, comment or edit).
-- GET /s/<token> — human-readable page.
+- GET /s/<token> — server-rendered page; the full note is in the HTML, so a
+  fetcher without JavaScript (including chat AIs) can read it.
+- GET /s/<token>?format=markdown (or Accept: text/markdown) — Markdown with
+  absolute attachment URLs, ETag and X-Note-Version / X-Share-Permission.
+- GET /s/<token>?format=json — same payload as the JSON endpoint below.
 - GET /api/public/shares/<token> — JSON with note.contentMd, attachments,
   comments and permission.
 - POST /api/public/shares/<token>/comments {body, guestName?} when comments are enabled.
@@ -209,12 +216,56 @@ function buildDocumentCsp(headCode: string, document = headCode): string {
   ].join('; ');
 }
 
-async function sendAppShell(reply: FastifyReply, url: string, host?: string) {
+interface ShellOverrides {
+  title?: string;
+  description?: string;
+  ogImage?: string;
+  headTags?: string[];
+  bodyHtml?: string;
+  bodyScript?: string;
+}
+
+function applyShellOverrides(html: string, overrides: ShellOverrides): string {
+  let out = html;
+  if (overrides.title) {
+    const title = escapeHtml(overrides.title);
+    out = out
+      .replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`)
+      .replace(/(<meta property="og:title" content=")[^"]*(")/i, `$1${title}$2`)
+      .replace(/(<meta name="twitter:title" content=")[^"]*(")/i, `$1${title}$2`);
+  }
+  if (overrides.description) {
+    const description = escapeHtml(overrides.description);
+    out = out
+      .replace(/(<meta name="description" content=")[^"]*(")/i, `$1${description}$2`)
+      .replace(/(<meta property="og:description" content=")[^"]*(")/i, `$1${description}$2`)
+      .replace(/(<meta name="twitter:description" content=")[^"]*(")/i, `$1${description}$2`);
+  }
+  if (overrides.ogImage) {
+    const image = escapeHtml(overrides.ogImage);
+    out = out
+      .replace(/(<meta property="og:image" content=")[^"]*(")/i, `$1${image}$2`)
+      .replace(/(<meta name="twitter:image" content=")[^"]*(")/i, `$1${image}$2`);
+  }
+  if (overrides.headTags?.length) {
+    out = out.replace('</head>', `  ${overrides.headTags.join('\n  ')}\n  </head>`);
+  }
+  if (overrides.bodyHtml) {
+    out = out.replace('<div id="root"></div>', `<div id="root">${overrides.bodyHtml}</div>`);
+  }
+  if (overrides.bodyScript) {
+    out = out.replace('</body>', `  ${overrides.bodyScript}\n  </body>`);
+  }
+  return out;
+}
+
+async function sendAppShell(reply: FastifyReply, url: string, host?: string, overrides?: ShellOverrides) {
   const html = readShellHtml();
   if (!html) return reply.status(503).send('360note web build not found');
   const localized = localizeShell(html, url, host);
   const injected = shouldInjectHead(url) ? (await getSiteHeadCode()).trim() : '';
-  const body = injected ? localized.replace('</head>', `${injected}\n  </head>`) : localized;
+  const withHead = injected ? localized.replace('</head>', `${injected}\n  </head>`) : localized;
+  const body = overrides ? applyShellOverrides(withHead, overrides) : withHead;
   const response = reply
     .header('Cache-Control', 'no-cache, no-store, must-revalidate')
     .header('Content-Security-Policy', buildDocumentCsp(injected, body));
@@ -334,6 +385,73 @@ async function buildServer() {
   await app.register(adminRoutes);
   await app.register(accountRoutes);
   await app.register(templateRoutes);
+
+  // Share pages are capability URLs. Render the article server-side so a
+  // browser without JS, a crawler, or a chat AI given only the link can read
+  // the whole note. ?format=markdown / Accept: text/markdown gives clean
+  // source with absolute attachment URLs; ?format=json mirrors the public API.
+  app.get('/s/:token', async (request, reply) => {
+    const host = (request.headers['x-forwarded-host'] as string | undefined) ?? request.headers.host;
+    const rawToken = (request.params as { token?: string }).token ?? '';
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(rawToken)) {
+      return sendAppShell(reply, request.url, host);
+    }
+    const format = String((request.query as { format?: string }).format ?? '').toLowerCase();
+    const accept = String(request.headers.accept ?? '').toLowerCase();
+    const wantsMarkdown = format === 'md' || format === 'markdown' || (!format && accept.includes('text/markdown') && !accept.includes('text/html'));
+    const wantsJson = format === 'json';
+    let loaded: Awaited<ReturnType<typeof loadPublicShare>> = null;
+    try {
+      loaded = await loadPublicShare(rawToken, request);
+    } catch (error) {
+      request.log.warn({ error }, 'share page load failed');
+      return wantsJson
+        ? reply.status(503).send({ error: { code: 'UNAVAILABLE', message: '分享暂时不可用' } })
+        : sendAppShell(reply, request.url, host);
+    }
+    if (!loaded) {
+      if (wantsJson) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: '分享链接不存在或已失效' } });
+      if (wantsMarkdown) return reply.status(404).type('text/markdown; charset=utf-8').send('# 链接不存在或已失效\n');
+      return sendAppShell(reply, request.url, host);
+    }
+    const origin = originFromRequest(request);
+    const locale = shellSeo(request.url, host).chinese ? 'zh-CN' : 'en';
+    if (wantsJson) return reply.header('Cache-Control', 'no-store').send(loaded.payload);
+    if (wantsMarkdown) {
+      if (!loaded.payload.hasAccess) {
+        return reply
+          .status(401)
+          .type('text/markdown; charset=utf-8')
+          .header('Cache-Control', 'no-store')
+          .send('# 此分享需要密码\n\n请先在浏览器输入密码解锁，或向分享者索取内容。\n');
+      }
+      const etag = `"v${loaded.payload.note.version}"`;
+      reply
+        .header('Cache-Control', 'no-store')
+        .header('Vary', 'Accept')
+        .header('ETag', etag)
+        .header('X-Note-Version', String(loaded.payload.note.version))
+        .header('X-Share-Permission', loaded.payload.permission)
+        .header('Link', `<${origin}/api/public/shares/${rawToken}>; rel="alternate"; type="application/json"`);
+      if (request.headers['if-none-match'] === etag) return reply.status(304).send();
+      return reply.type('text/markdown; charset=utf-8').send(renderShareMarkdown(loaded.payload, origin));
+    }
+    const title = loaded.payload.hasAccess
+      ? `${loaded.payload.note.title || (locale === 'zh-CN' ? '分享笔记' : 'Shared note')} — ${locale === 'zh-CN' ? '360笔记' : '360note'}`
+      : `${locale === 'zh-CN' ? '受密码保护的分享' : 'Protected share'} — 360note`;
+    const description = loaded.payload.hasAccess
+      ? shareDescription(loaded.payload)
+      : locale === 'zh-CN' ? '此分享需要密码。' : 'This share is password protected.';
+    reply.header('Link', `<${origin}/s/${rawToken}?format=markdown>; rel="alternate"; type="text/markdown", <${origin}/api/public/shares/${rawToken}>; rel="alternate"; type="application/json"`);
+    return sendAppShell(reply, request.url, host, {
+      title,
+      description,
+      ogImage: shareOgImage(loaded.payload, origin) ?? undefined,
+      headTags: renderShareHeadTags(loaded.payload, origin, rawToken),
+      bodyHtml: renderShareBody(loaded.payload, origin, locale),
+      bodyScript: loaded.payload.hasAccess ? renderShareBootstrap(loaded.payload) : undefined,
+    });
+  });
 
   app.setNotFoundHandler((request, reply) => {
     if (request.url.startsWith('/api/')) {

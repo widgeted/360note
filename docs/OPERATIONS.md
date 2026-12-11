@@ -170,6 +170,8 @@ nginx -t && systemctl reload nginx
 >
 > CSP 由 Node 按 HTML 响应生成：基础策略固定，管理员站点代码中的内联脚本加入 `sha256` 哈希，外部脚本来源自动加入 `script-src` 与 `connect-src`。不要在 Nginx 再加一份更严格的文档 CSP，否则会把统计脚本挡住。
 >
+> 分享页 `/s/*` 也必须交给 Node：Node 会服务端渲染正文、输出 Markdown/JSON 表示并设置 noindex/CSP；如果 Nginx 直接返回 `/s/index.html`，聊天 AI 和不执行 JS 的客户端只能看到空壳。部署模板已改为反代到 Node。
+>
 > PWA 导航使用 NetworkFirst，`index.html` 不进入预缓存；离线时回退到构建期生成的 `offline.html`。不要重新启用 `navigateFallback`，否则已安装 PWA 会继续拿旧 shell，看不到最新的验证/统计代码。
 >
 > 缓存策略：hashed `/assets/` 长缓存（1 年），HTML 使用 `no-store`，favicon、manifest 使用 `expires -1` 强制重新验证。这样部署后不会继续显示旧 CSS、旧下划线或旧图标。

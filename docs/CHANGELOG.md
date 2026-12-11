@@ -3,6 +3,33 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] — 2026-12-12
+
+把 AI 接入做成“复制粘贴就能用”，并让聊天型 AI 只靠分享链接也能读到全文。
+
+### Background
+
+0.4.0 上线 MCP/CLI/Skills 后，用户反馈三件事：设置页是否真的更新了；是不是创建令牌发给 AI 就够了；其他 AI（尤其不支持 MCP 的聊天 AI）该怎么操作。检查确认设置页已有入口，但令牌弹窗只给令牌本身，分享页仍然是空壳 SPA。本轮补齐最后一段体验。
+
+### Added
+
+- **分享页服务端渲染**：`/s/:token` 现在把标题、正文、附件、评论直接渲染进 HTML，浏览器不执行 JS、爬虫和聊天 AI 都能读到全文；仍保持 `X-Robots-Tag: noindex`。
+- **分享页 Markdown/JSON 表示**：`?format=markdown` 或 `Accept: text/markdown` 返回干净 Markdown（标题 + 正文，附件 URL 绝对化），带 `ETag`、`X-Note-Version`、`X-Share-Permission` 与 JSON `Link`；`?format=json` 返回与公共 API 相同的 payload。
+- **密码分享隐私**：未解锁时 HTML 只显示密码门，不包含标题或正文；Markdown 返回 401；带 `x-share-access` 解锁后可读。
+- **分享页秒开**：HTML 内嵌同一份 payload，React 首帧直接渲染完整页面，不再出现“正文 → 加载中 → 正文”的闪烁；服务端计一次浏览，客户端不重复请求。
+- **令牌弹窗三段复制包**：创建令牌后直接给出「MCP 配置（含令牌）」「发给 AI 的说明（含令牌）」「CLI 登录命令」，每段一键复制。
+- **接入说明弹窗**：AI 工具卡片新增“查看接入说明”，覆盖 MCP 客户端的 JSON 配置、直接发给 AI 的说明模板、以及“聊天型 AI 用分享链接 / CLI+Skills”的路径。
+- `/llms.txt` 更新分享链接的机器可读格式（HTML / Markdown / JSON / 密码）。
+
+### Fixed
+
+- **生产分享页 SSR 未生效**：Nginx 的 `location ^~ /s/` 直接 `try_files $uri /s/index.html`，请求从未到达 Node，所以线上仍是空壳。已修正生产配置（`/s/` 反代到 Node），并同步更新 `deploy/nginx-360note-dual-domain.conf` 的两个域名块；360note.com 与 360biji.com 实测无 JS HTML、Markdown、JSON 均返回全文。
+
+### Tests
+
+- 新增 `tests/integration/share-ai.mjs`（临时数据库 + 独立 API 进程）**全 PASS**：无 JS HTML 含全文与 `<link rel=alternate>`、Markdown 绝对附件 URL/ETag/304/内容协商、JSON、编辑分享更新、密码分享不泄露且解锁后可读、缺失分享 404。
+- 回归：`npm run typecheck`、`npm test`（shared 17 / server 31 / web 18 / cli 5）、`npm run build`；MCP 集成与旧集成套件保持通过。
+
 ## [0.4.0] — 2026-12-11
 
 让 360笔记真正成为“AI 可以直接读写”的笔记本：新增 MCP、CLI 与 Skills 三件套，并补齐机器可读说明。
