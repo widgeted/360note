@@ -1,0 +1,26 @@
+{
+  "name": "@360note/cli",
+  "version": "0.4.0",
+  "description": "Command-line access to 360note: read, search, create, update and share notes from scripts or AI agents.",
+  "type": "module",
+  "bin": {
+    "360note": "dist/index.js",
+    "nt360": "dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.14"
+  }
+}

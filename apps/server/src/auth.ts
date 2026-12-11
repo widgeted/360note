@@ -181,7 +181,11 @@ export default fp(async function authPlugin(app: FastifyInstance) {
     // manage sessions, tokens, backups, admin settings or account deletion.
     if (request.auth?.tokenId) {
       const path = request.url.split('?')[0];
+      const isMcp = path === '/api/mcp';
       const allowed =
+        isMcp ||
+        (path === '/api/auth/me' && request.method === 'GET') ||
+        (path === '/api/workspaces' && request.method === 'GET') ||
         path.startsWith('/api/notes') ||
         path.startsWith('/api/folders') ||
         path.startsWith('/api/tags') ||
@@ -191,11 +195,16 @@ export default fp(async function authPlugin(app: FastifyInstance) {
       if (!allowed || path.includes('/shares')) {
         return reply.status(403).send({ error: { code: 'TOKEN_SCOPE', message: '此 API 令牌无权访问该接口' } });
       }
-      const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
-      const required = mutation ? 'notes:write' : 'notes:read';
-      const scopes = request.auth.tokenScopes ?? [];
-      if (!scopes.includes('*') && !scopes.includes(required)) {
-        return reply.status(403).send({ error: { code: 'TOKEN_SCOPE', message: `此 API 令牌缺少 ${required} 权限` } });
+      // Every MCP call is an HTTP POST, so the generic method-based scope check
+      // cannot tell a read tool from a write tool. mcp.ts enforces the scope
+      // for each tool instead.
+      if (!isMcp) {
+        const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+        const required = mutation ? 'notes:write' : 'notes:read';
+        const scopes = request.auth.tokenScopes ?? [];
+        if (!scopes.includes('*') && !scopes.includes(required)) {
+          return reply.status(403).send({ error: { code: 'TOKEN_SCOPE', message: `此 API 令牌缺少 ${required} 权限` } });
+        }
       }
     }
   });

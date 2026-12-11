@@ -437,6 +437,17 @@ attachments/<sha256>.bin  # 相同内容只存一份（备份内去重）
 - 本地摘要已移除（它只是重复正文前段）；AI 摘要仅在管理员启用且用户主动触发时使用。
 - 未配置/关闭时，AI 入口显示为不可用；不弹窗、不后台请求。
 
+### 11.1 AI Agent 接入（MCP / CLI / Skills，0.4.0）
+
+- **MCP**：`POST /api/mcp`，无状态 JSON-RPC 2.0，复用 `Authorization: Bearer nh_...` 令牌；支持 `initialize` / `ping` / `tools/list` / `tools/call` / 通知（202）与批量；GET 405。
+- **工具与 scope**：读工具 `whoami`、`list_workspaces`、`list_folders`、`list_notes`、`search_notes`、`get_note`、`list_tags` 需 `notes:read`；写工具 `create_note`、`update_note`、`trash_note`、`restore_note`、`create_share_link`、`upload_attachment` 需 `notes:write`。工具 schema 由 Zod `toJSONSchema` 生成。
+- **版本规则**：`update_note` 必须带最近一次读取的 `baseVersion`，过期返回 `isError`，绝不静默覆盖；与 Web/REST 共用 `updateNote` 乐观锁。
+- **CLI**：`packages/cli`（`@360note/cli`，零运行时依赖）；命令与工具对应，全部支持 `--json`；`360note mcp` 提供 stdio→HTTP 桥；`upload` 走 multipart。
+- **Skills**：`skills/360note/SKILL.md` + `references/{mcp,cli,markdown}.md`；安装到 `.agents/skills/360note`，强调发现真实 ID、读后写、冲突重读合并、令牌不写入笔记、vault 不可用。
+- **可发现性**：`/llms.txt` 汇总 REST/MCP/CLI/分享链接与安全边界；设置 → API 显示 MCP 端点。
+- **复用**：分享创建 `services/share-links.ts`、附件存储 `services/attachments.ts` 由 REST 与 MCP 共用，权限、密码哈希、vault 加密、缩略图、OCR、审计只有一份实现。
+- **令牌边界**：令牌可读 `GET /api/auth/me`、`GET /api/workspaces`；不能管理令牌、会话、备份、管理员或删除账户；vault 仍需浏览器内空间密码，API 令牌不可访问。
+
 ---
 
 ## 12. 部署与运行

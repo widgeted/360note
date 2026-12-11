@@ -118,6 +118,7 @@ export interface Attachment {
   hasThumbnail?: boolean;
   createdAt: string;
   url?: string;
+  thumbnailUrl?: string | null;
 }
 
 export interface NoteSummary {

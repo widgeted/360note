@@ -23,6 +23,7 @@ import tagRoutes from './routes/tags.js';
 import attachmentRoutes from './routes/attachments.js';
 import commentRoutes from './routes/comments.js';
 import shareRoutes from './routes/shares.js';
+import mcpRoutes from './routes/mcp.js';
 import exportRoutes from './routes/export.js';
 import importRoutes from './routes/import.js';
 import backupRoutes from './routes/backups.js';
@@ -47,6 +48,97 @@ const PUBLIC_HEAD_PATHS = new Set([
   '/privacy',
   '/terms',
 ]);
+
+const LLMS_TXT = `# 360note / 360笔记
+
+> A calm, local-first notebook for notes, knowledge and sharing. Bilingual (Chinese / English), Markdown-native.
+
+## Machine access
+
+Create an API token in the app under Settings → API (设置 → API). Tokens have
+\`notes:read\` and/or \`notes:write\` scopes and are sent as:
+
+    Authorization: Bearer nh_...
+
+Never write a token into a note or commit it to a repository. Revoke leaked
+tokens in Settings → API. Encrypted (vault) workspaces require the in-browser
+space password and are intentionally not reachable with an API token.
+
+### MCP (recommended for AI agents)
+
+Endpoint: POST /api/mcp — stateless JSON-RPC 2.0 over HTTP, authenticated with
+the same Bearer token. Any MCP client (Claude Code, Codex, Cursor, opencode,
+etc.) can add it as a remote HTTP MCP server.
+
+Tools:
+- read (notes:read): whoami, list_workspaces, list_folders, list_notes,
+  search_notes, get_note, list_tags
+- write (notes:write): create_note, update_note, trash_note, restore_note,
+  create_share_link, upload_attachment
+
+Read a note with get_note, then pass \`note.version\` as \`baseVersion\` to
+update_note. A stale version is rejected instead of overwriting another edit.
+
+### CLI
+
+Source: packages/cli in the repository (Node 22+). Install from the repo:
+
+    npm install && npm run build -w @360note/cli
+    npm install -g ./packages/cli
+
+Commands:
+
+    360note login --token nh_... [--url https://360note.com]
+    360note whoami
+    360note workspace list
+    360note folder list --workspace <id>
+    360note note list --workspace <id> [--folder <id>] [--limit 20]
+    360note note read <note-id-or-url> [--json]
+    360note note create --workspace <id> --title "..." --file note.md
+    360note note update <note-id-or-url> --base-version <n> --file note.md
+    360note note delete <note-id-or-url>
+    360note note restore <note-id-or-url>
+    360note search "keyword" --workspace <id>
+    360note upload <note-id> ./image.png
+    360note share <note-id> [--permission view|comment|edit] [--password ...]
+    360note mcp        # stdio MCP proxy for local clients
+
+Every command accepts \`--json\` for machine-readable output.
+
+### Skills
+
+Agent instructions live in skills/360note/SKILL.md with references for MCP,
+CLI and 360note Markdown. Copy the folder to \`.agents/skills/360note/\` or
+\`~/.agents/skills/360note/\`, or point AGENTS.md at it.
+
+### REST
+
+- GET /api/auth/me
+- GET /api/workspaces
+- GET /api/notes?workspaceId=<id>&limit=20&offset=0&q=...
+- GET /api/notes/<note-id>
+- POST /api/notes {workspaceId, title, contentMd, folderId?, tagNames?}
+- PATCH /api/notes/<note-id> {baseVersion, contentMd, title?, tagNames?}
+- DELETE /api/notes/<note-id> (trash) · POST /api/notes/<note-id>/restore
+- GET /api/search?workspaceId=<id>&q=...
+- GET /api/folders?workspaceId=<id> · GET /api/tags?workspaceId=<id>
+- POST /api/notes/<note-id>/attachments (multipart/form-data, field name: file)
+- GET /api/export?workspaceId=<id>&format=md|html|json
+
+### Public share links
+
+A share link looks like https://360note.com/s/<token>. It is a capability URL:
+anyone with it can read (and, if the owner allowed it, comment or edit).
+- GET /s/<token> — human-readable page.
+- GET /api/public/shares/<token> — JSON with note.contentMd, attachments,
+  comments and permission.
+- POST /api/public/shares/<token>/comments {body, guestName?} when comments are enabled.
+- PUT /api/public/shares/<token>/note {contentMd, baseVersion, guestName?} when editing is enabled.
+- GET /api/public/shares/<token>/attachments/<attachment-id> — image/file bytes.
+
+Share pages are noindex; do not publish capability URLs in public places.
+`;
+
 
 function shouldInjectHead(url: string): boolean {
   const pathname = (url.split('?')[0] || '/').replace(/\/+$/, '') || '/';
@@ -235,6 +327,7 @@ async function buildServer() {
   await app.register(attachmentRoutes);
   await app.register(commentRoutes);
   await app.register(shareRoutes);
+  await app.register(mcpRoutes);
   await app.register(exportRoutes);
   await app.register(importRoutes);
   await app.register(backupRoutes);
@@ -257,6 +350,13 @@ async function buildServer() {
   });
 
   app.get('/index.html', async (request, reply) => sendAppShell(reply, request.url, (request.headers['x-forwarded-host'] as string | undefined) ?? request.headers.host));
+
+  app.get('/llms.txt', async (_request, reply) => {
+    return reply
+      .type('text/plain; charset=utf-8')
+      .header('Cache-Control', 'public, max-age=3600')
+      .send(LLMS_TXT);
+  });
 
   if (fs.existsSync(config.webDist)) {
     await app.register(fastifyStatic, {

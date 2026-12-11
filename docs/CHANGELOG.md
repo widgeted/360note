@@ -3,6 +3,42 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-12-11
+
+让 360笔记真正成为“AI 可以直接读写”的笔记本：新增 MCP、CLI 与 Skills 三件套，并补齐机器可读说明。
+
+### Background
+
+对照 NoteDeep（notedeep.com）的“工具与集成 → CLI / MCP / Skills”做了实测与拆解：
+
+- 它的 MCP 是托管在 `POST /webapi/mcp` 的 HTTP JSON-RPC，浏览器 OAuth 授权，工具覆盖知识库、页面树、读写页面、按属性查询、关系图/看板、图片与附件直传；`update_page` 强制回传读取时的版本号。
+- 它的 CLI（`@notedeep/cli`）命令与 MCP 一一对应，支持 `--json`、`page read/update --base-version`、`search`、`upload` 和本地目录 `init/sync`。
+- 它的 Skill（`SKILL.md` + references）负责教 Agent 其 Markdown 方言、本地工作区结构和写入规则，并在设置里提供下载入口。
+
+结论：让笔记软件“更容易被 AI 使用”的关键不是再加一个聊天框，而是把已有的账号权限、笔记读写和版本冲突规则包装成 Agent 熟悉的协议与命令，并给 AI 一份可发现的说明书。
+
+### Added
+
+- **MCP 服务器**：`POST /api/mcp`，无状态 JSON-RPC 2.0，复用现有 `Authorization: Bearer nh_...` 令牌，无需 OAuth 或新凭证。支持 `initialize` / `ping` / `tools/list` / `tools/call` / 通知（202）与批量请求；GET 返回 405。
+- **13 个笔记工具**：`whoami`、`list_workspaces`、`list_folders`、`list_notes`、`search_notes`、`get_note`、`list_tags`、`create_note`、`update_note`、`trash_note`、`restore_note`、`create_share_link`、`upload_attachment`。工具 schema 由 Zod 生成，校验与发现同源。
+- **按工具校验权限**：MCP 的每次调用都是 HTTP POST，不能再用“GET=读、写=写”的通用规则；改由每个工具声明 `notes:read` / `notes:write`，只读令牌调用写工具会得到 `isError` 和明确提示。
+- **CLI `@360note/cli`**（`packages/cli`，零运行时依赖，Node 22+）：`login` / `logout` / `whoami` / `workspace list` / `folder list` / `note list|read|create|update|delete|restore` / `search` / `upload` / `share` / `mcp`（stdio 桥）。所有命令支持 `--json`，`note read` 默认只输出 Markdown 正文，可直接重定向到文件。
+- **版本安全**：CLI 与 MCP 更新必须携带最近一次读取的 `baseVersion`；过期版本被拒绝，不会静默覆盖他人修改。REST、Web、MCP、CLI 共用同一套乐观并发规则。
+- **Skills**：`skills/360note/SKILL.md` + `references/{mcp,cli,markdown}.md`，说明“先发现真实 ID、读后写、冲突重读合并、令牌不写入笔记、vault 不可用”等约束；`skills/README.md` 给出安装到 `.agents/skills/360note` 的方法。
+- **机器可读说明**：`GET /llms.txt` 汇总 REST 端点、MCP 工具、CLI 命令、分享链接格式与安全边界；设置 → API 新增“AI 工具（MCP / CLI / Skills）”卡片，显示 MCP 端点、复制按钮与说明链接。
+- **令牌可用范围**：API 令牌现在可读取 `GET /api/auth/me` 与 `GET /api/workspaces`（CLI/MCP 需要发现身份与知识库），仍不能访问会话、令牌管理、备份、管理员或账户删除。
+- **分享/附件单一实现**：抽出 `services/share-links.ts` 与 `services/attachments.ts`，REST 与 MCP 调用同一份权限、密码哈希、vault 加密、缩略图、OCR 与审计逻辑，避免两套实现漂移。
+
+### Deliberately not adopted
+
+属性查询、保存的关系图/看板、实时协同（CRDT）、本地目录双向同步、白板与自定义块生态。它们要么偏小众，要么会显著分散“编辑 / 搜索 / 分享”这些大众功能的投入；本轮只把最高频、最通用的能力做到优秀。
+
+### Tests
+
+- 新增 `tests/integration/mcp.mjs`（临时数据库 + 独立 API 进程 + 真实 CLI 二进制）：MCP 握手/工具发现/通知 202、whoami 与知识库发现、创建/读取/列表/搜索/标签、更新与过期版本拒绝、分享链接可读、base64 附件上传与下载、只读令牌拒绝写入、回收站/恢复、CLI 登录/读取/搜索/更新/分享、MCP 与 CLI 状态一致 —— 全 PASS。
+- 回归：`npm run typecheck`、`npm test`（shared 17 / server 31 / web 18 / cli 5）、`npm run build`、`postgres-api`、`encrypted-space`、`jobs-recovery`、`session-lifecycle` 全 PASS。
+- 安全回归：令牌仍不能管理令牌（403）；只读令牌不能写；分享创建、附件上传继续走空间角色、分享停用与审计检查；vault 仍拒绝 API 令牌。
+
 ## [0.3.6] — 2026-12-09
 
 修复“正在编辑笔记时突然被退出登录”：会话到期与设备轮换两条登出路径的根因。

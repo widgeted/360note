@@ -179,6 +179,26 @@ export default function ApiSettings() {
         </div>
       </section>
 
+      <section className="settings-section">
+        <div className="settings-section-head">
+          <span className="settings-section-title"><Terminal size={13} style={{ display: 'inline', marginRight: 5 }} />{t('AI 工具（MCP / CLI / Skills）')}</span>
+          <span className="settings-section-desc">MCP · JSON-RPC</span>
+        </div>
+        <p className="setting-note">{t('让 AI 客户端直接读写笔记。MCP 无需安装，CLI 适合脚本，Skills 教 Agent 按正确格式写入。')}</p>
+        <div className="share-link-box" style={{ marginTop: 10 }}>
+          <Terminal size={13} style={{ color: 'var(--text-tertiary)', flex: 'none' }} />
+          <input readOnly value={`${origin}/api/mcp`} onFocus={(event) => event.target.select()} aria-label={t('MCP 端点')} />
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copy(`${origin}/api/mcp`, 'mcp-endpoint')}>
+            {copied === 'mcp-endpoint' ? <Check size={12} /> : <Copy size={12} />} {t('复制')}
+          </button>
+        </div>
+        <p className="setting-note" style={{ marginTop: 6 }}>{t('用同一个令牌连接。只读令牌只能读取；创建、修改、分享和上传需要 notes:write。')}</p>
+        <p className="setting-note">
+          {t('CLI：在仓库中构建 packages/cli 后运行 360note login --token …；Skills：skills/360note 安装到 .agents/skills/360note。')}{' '}
+          <a href="/llms.txt" target="_blank" rel="noreferrer">{t('机器可读说明')}</a>
+        </p>
+      </section>
+
       <div className="banner banner-warning">
         <KeyRound size={15} />
         <div>{t('令牌等同于密码。如果令牌泄露，请立即撤销并创建新的。所有 API 请求仍受空间角色与限流约束。')}</div>

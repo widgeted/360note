@@ -6,6 +6,50 @@
 
 ---
 
+## 2026-12-11 · AI 接入：MCP / CLI / Skills（0.4.0）
+
+### 背景
+
+用户要求研究 notedeep.com 的“工具与集成 → CLI / MCP / Skills”，判断它是否让笔记软件更易被 AI 使用，并对照 360笔记 找出值得学习的功能、列计划并执行。目标是“更易用、更安全、只做最有用最常用的功能”。
+
+### 对 NoteDeep 的实测结论
+
+- 主页是 SPA，SEO 内容服务端直出；导航三项分别指向：
+  - CLI：`/workspace/.../page/73a34175-...`
+  - MCP：`/workspace/.../page/106f2395-...`
+  - Skills：`/workspace/.../page/62f35978-...`
+- MCP：`POST /webapi/mcp`，浏览器 OAuth 授权；工具含 list_workspaces、get_page_tree、read_page（返回 Markdown + 属性 + version）、query_pages、list_views/read_view、search_pages、create/update/rename/move/delete page、视图、图片/附件直传（create→multipart→complete）、可见性切换；`update_page` 必须带版本号。
+- CLI：`@notedeep/cli`，Node ≥ 22.22.3，`notedeep login` 打开浏览器；命令与 MCP 对应，支持 `--json`、`page read/update --base-version`、`upload`（一条命令完成三步）、`init/sync` 本地目录双向同步。
+- Skills：下载 zip，`SKILL.md` + `agents/openai.yaml` + `references/{markdown,workspace,mcp}.md`，安装到 `.agents/skills/notedeep/`；教 Agent 自定义 block、`_folder.md`、`.notedeep/manifest.json`、保留无关内容。
+- 其它差异：属性查询、保存的关系图/看板、实时协同、本地目录同步、自定义 Markdown blocks（mermaid/markmap/whiteboard/smart_table 等）。我们判断这些偏小众或投入过大，本轮不跟。
+
+### 实现（0.4.0）
+
+- `apps/server/src/routes/mcp.ts`：无状态 HTTP MCP（JSON-RPC 2.0），13 个笔记工具；Zod schema 用 `z.toJSONSchema()` 生成发现信息；按工具校验 `notes:read` / `notes:write`；GET 405、通知 202、支持批量。
+- `apps/server/src/services/share-links.ts`：REST 与 MCP 共用分享创建（权限、密码哈希、审计、token 熵不变）。
+- `apps/server/src/services/attachments.ts`：REST multipart 与 MCP base64 共用上传（vault 加密、缩略图、OCR、尺寸/大小校验）。
+- `apps/server/src/auth.ts`：令牌可读 `GET /api/auth/me`、`GET /api/workspaces`；`/api/mcp` 跳过按 HTTP 方法的通用 scope 检查，由工具自行校验。
+- `packages/cli/`：`@360note/cli`，零运行时依赖；login/logout/whoami/workspace/folder/note/search/upload/share/mcp；`--json`；`note read` 默认输出正文；`360note mcp` 是 stdio→HTTP 桥。
+- `skills/360note/`：SKILL.md + references；强调先发现真实 ID、读后写、过期版本重读合并、令牌不写进笔记、vault 不可用。
+- `GET /llms.txt`：REST/MCP/CLI/Skills/分享链接的机器可读说明。
+- 设置 → API 新增“AI 工具（MCP / CLI / Skills）”卡片，显示 MCP 端点与复制按钮。
+- ADR：`docs/decisions/012-mcp-cli-skills.md`。
+
+### 验证
+
+- `npm run typecheck` / `npm test`：shared 17、server 31、web 18、cli 5 全通过；`npm run build` 成功。
+- 新集成 `tests/integration/mcp.mjs` 全 PASS：令牌读取身份/知识库、MCP 握手与工具发现、通知 202、whoami、创建/读取/列表/搜索/标签、版本安全更新（旧版本 isError）、分享链接公开可读、base64 附件上传下载、只读令牌拒写、回收站/恢复、CLI 登录/读取/搜索/更新/分享、MCP 与 CLI 状态一致。
+- 回归集成：postgres-api、encrypted-space、jobs-recovery、session-lifecycle 全 PASS。
+
+### 待办 / 已知边界
+
+- CLI 尚未发布到 npm；当前安装方式是从仓库构建后 `npm install -g ./packages/cli`。
+- MCP 单次上传上限 6 MB（HTTP body 10 MB 限制）；大文件走 CLI multipart。
+- 未实现 OAuth；沿用可撤销、可限额的 API 令牌，符合“更安全”的目标。
+- 未跟进的 NoteDeep 功能：属性查询、图谱/看板、实时协同、本地目录同步、自定义 blocks。
+
+---
+
 ## 2026-12-09 · 编辑中被登出：会话到期与设备轮换（0.3.6）
 
 ### 背景

@@ -449,3 +449,22 @@
 - 旧集成 `postgres-api`、`encrypted-space`、`jobs-recovery` 全 PASS（迁移 `019_session_adoption.sql` 幂等）。
 - 登记的可诊断性：`journalctl -u 360note | grep "session cookie rejected"` 可看到 `reason`（unknown/revoked/expired/user-unavailable）、`userId`、`expiresAt`、`path`。
 - 待人工验证：真机上“编辑中被登出”的复现已无路径（需闲置 30 天或显式吊销才会登出）；PWA 安装提示、1 万篇压测、真实 SMTP 仍按既有清单人工验证。
+
+## 2026-12-11 AI 接入：MCP / CLI / Skills 回归（0.4.0）
+
+- `npm run typecheck`、`npm test`：**shared 17 / server 31 / web 18 / cli 5 全通过**；`npm run build` 成功。
+- 新集成 `tests/integration/mcp.mjs`（临时数据库 + 独立 API 进程 + 真实 CLI 二进制）**全 PASS**：
+  - 令牌可读 `/api/auth/me`、`/api/workspaces`，仍不能读 `/api/tokens`（403）；
+  - MCP `initialize` / `tools/list`（13 个工具、schema 均为 object）/ `notifications/initialized`（202）；
+  - `whoami`、`list_folders`、`create_note`、`get_note`、`list_notes`、`search_notes`、`list_tags`；
+  - `update_note` 版本 +1，旧 `baseVersion` 返回 `isError` 且正文未被覆盖；
+  - `create_share_link` 生成的 URL 可通过 `/api/public/shares/:token` 读取同一正文；
+  - `upload_attachment` base64 上传后 `/api/attachments/:id/content` 字节一致；
+  - 只读令牌读工具成功、写工具 `isError` 且提示 `notes:write`；
+  - `trash_note` → `list_notes(filter=trash)` → `restore_note`；
+  - CLI `login` / `whoami --json` / `workspace list --json` / `note read` / `search --json` / `note update --base-version` / `share`；
+  - MCP 与 CLI 读写同一账号状态一致。
+- 旧集成 `postgres-api`、`encrypted-space`、`jobs-recovery`、`session-lifecycle` 全 PASS（分享创建与附件上传的抽取未改变行为）。
+- 安全清单：令牌仍受 `notes:read` / `notes:write` scope 与工作区角色约束；MCP 按工具校验而不是按 HTTP 方法；分享仍检查分享停用、vault、加密笔记、回收站与所有者权限；附件仍检查 `canEdit`、vault 锁定、尺寸与 MIME；全程写审计。
+- 可发现性：`GET /llms.txt` 200、`Content-Type: text/plain`；设置 → API 显示 MCP 端点；`skills/360note` 可直接复制到 `.agents/skills/360note`。
+- 待人工验证：真实 Claude Code / Codex / Cursor 客户端连接 MCP；CLI 在 macOS/Windows 终端；npm 发布尚未执行（从仓库安装）。

@@ -1,15 +1,15 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { many, one, query } from '../db.js';
 import { clientIp, requireAuth } from '../auth.js';
-import { decryptString, encryptString, randomToken, sha256, signToken, verifyToken } from '../lib/crypto.js';
+import { decryptString, sha256, signToken, verifyToken } from '../lib/crypto.js';
 import { errors } from '../lib/errors.js';
 import { parse } from '../lib/validate.js';
 import { hashPassword, verifyPassword } from '../lib/passwords.js';
 import { getNoteForUser } from '../services/notes.js';
 import { updateNote } from '../services/notes.js';
+import { createShareLink } from '../services/share-links.js';
 import { notify } from '../services/sessions.js';
 import { cleanupNoteMedia, getProcessedShareImage, scheduleImageAnalysis } from '../services/media.js';
 import { audit } from '../lib/audit.js';
@@ -121,18 +121,6 @@ export default async function shareRoutes(app: FastifyInstance) {
   app.post('/api/notes/:id/shares', async (request) => {
     const auth = requireAuth(request);
     const { id } = parse(z.object({ id: z.string().uuid() }), request.params);
-    const { note } = await getNoteForUser(id, auth.user.id);
-    const restrictions = await one<{ sharing_disabled: boolean; disabled_at: Date | null }>(
-      'SELECT sharing_disabled, disabled_at FROM users WHERE id = $1',
-      [auth.user.id],
-    );
-    if (restrictions?.sharing_disabled || restrictions?.disabled_at) {
-      throw errors.forbidden('分享功能已被管理员停用');
-    }
-    if (note.vault) throw errors.forbidden('加密空间内容不可分享');
-    if (!note.canShare) throw errors.forbidden('没有分享权限');
-    if (note.trashedAt) throw errors.badRequest('请先恢复这篇笔记再创建分享');
-    if (note.encrypted) throw errors.badRequest('端到端加密笔记不能创建公开分享');
     const body = parse(
       z.object({
         permission: z.enum(['view', 'comment', 'edit']).default('view'),
@@ -141,46 +129,24 @@ export default async function shareRoutes(app: FastifyInstance) {
       }),
       request.body,
     );
-    if (body.expiresAt && new Date(body.expiresAt) <= new Date()) throw errors.badRequest('过期时间必须晚于现在');
-    // 12 random bytes = 96 bits, rendered as 16 base64url characters. This is
-    // short enough to paste comfortably and still infeasible to brute-force.
-    const token = randomToken(12);
-    const shareId = crypto.randomUUID();
-    const passwordHash = body.password ? await hashPassword(body.password) : null;
-    await one(
-      `INSERT INTO share_links (id, note_id, token_hash, token_cipher, permission, password_hash, expires_at, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [
-        shareId,
-        id,
-        sha256(token),
-        encryptString(token, `share:${shareId}`),
-        body.permission,
-        passwordHash,
-        body.expiresAt ? new Date(body.expiresAt) : null,
-        auth.user.id,
-      ],
-    );
-    scheduleImageAnalysis(note.id);
-    await audit({
-      workspaceId: note.workspaceId,
-      actorId: auth.user.id,
-      action: 'share.create',
-      targetType: 'note',
-      targetId: id,
-      meta: { permission: body.permission, password: Boolean(body.password), expiresAt: body.expiresAt ?? null },
+    const share = await createShareLink({
+      noteId: id,
+      userId: auth.user.id,
+      permission: body.permission,
+      password: body.password,
+      expiresAt: body.expiresAt ?? null,
       ip: clientIp(request),
     });
     return {
       share: {
-        id: shareId,
+        id: share.id,
         noteId: id,
-        token,
-        url: shareUrl(token, request),
-        permission: body.permission,
-        hasPassword: Boolean(body.password),
-        expiresAt: body.expiresAt ?? null,
-        createdAt: new Date().toISOString(),
+        token: share.token,
+        url: shareUrl(share.token, request),
+        permission: share.permission,
+        hasPassword: share.hasPassword,
+        expiresAt: share.expiresAt,
+        createdAt: share.createdAt,
         revokedAt: null,
         viewCount: 0,
         lastAccessedAt: null,
