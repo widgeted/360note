@@ -86,13 +86,13 @@ interface AppState {
   saveNote: (input: { noteId: string; title: string; contentMd: string; baseVersion: number; reason?: 'auto' | 'manual' }) => Promise<{ ok: boolean; note?: Note; queued?: boolean; error?: string }>;
   applyRemoteNote: (note: Note) => void;
   updateNoteMeta: (patch: { title?: string; folderId?: string | null; isFavorite?: boolean; isPinned?: boolean; tagIds?: string[] }) => Promise<void>;
-  toggleFavorite: (noteId?: string) => Promise<void>;
-  togglePinned: (noteId?: string) => Promise<void>;
-  trashNote: (noteId?: string) => Promise<void>;
-  restoreNote: (noteId: string) => Promise<void>;
-  deletePermanently: (noteId: string) => Promise<void>;
-  emptyTrash: () => Promise<void>;
-  batchAction: (action: 'trash' | 'restore' | 'delete' | 'favorite' | 'unfavorite' | 'pin' | 'unpin', ids: string[]) => Promise<void>;
+  toggleFavorite: (noteId?: string) => Promise<boolean>;
+  togglePinned: (noteId?: string) => Promise<boolean>;
+  trashNote: (noteId?: string) => Promise<boolean>;
+  restoreNote: (noteId: string) => Promise<boolean>;
+  deletePermanently: (noteId: string) => Promise<boolean>;
+  emptyTrash: () => Promise<boolean>;
+  batchAction: (action: 'trash' | 'restore' | 'delete' | 'favorite' | 'unfavorite' | 'pin' | 'unpin', ids: string[]) => Promise<boolean>;
   duplicateNote: (noteId?: string) => Promise<Note | null>;
   restoreVersion: (versionId: number) => Promise<Note | null>;
   flushOutbox: () => Promise<void>;
@@ -905,90 +905,132 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   toggleFavorite: async (noteId) => {
     const target = noteId ? get().notes.find((note) => note.id === noteId) : get().note;
-    if (!target) return;
+    if (!target) return false;
     const nextFavorite = !target.isFavorite;
-    if (get().note?.id === target.id) {
-      await get().updateNoteMeta({ isFavorite: nextFavorite });
-    } else {
-      await api.patch(`/api/notes/${target.id}`, { isFavorite: nextFavorite });
-      set({ notes: get().notes.map((note) => (note.id === target.id ? { ...note, isFavorite: nextFavorite } : note)) });
-    }
-    if (!nextFavorite && get().filter === 'favorites') {
-      set({ notes: get().notes.filter((note) => note.id !== target.id), total: Math.max(0, get().total - 1) });
+    try {
+      if (get().note?.id === target.id) {
+        await get().updateNoteMeta({ isFavorite: nextFavorite });
+      } else {
+        await api.patch(`/api/notes/${target.id}`, { isFavorite: nextFavorite });
+        set({ notes: get().notes.map((note) => (note.id === target.id ? { ...note, isFavorite: nextFavorite } : note)) });
+      }
+      if (!nextFavorite && get().filter === 'favorites') {
+        set({ notes: get().notes.filter((note) => note.id !== target.id), total: Math.max(0, get().total - 1) });
+      }
+      return true;
+    } catch (error) {
+      toast('error', translate('操作失败'), (error as Error).message);
+      return false;
     }
   },
 
   togglePinned: async (noteId) => {
     const target = noteId ? get().notes.find((note) => note.id === noteId) : get().note;
-    if (!target) return;
-    if (get().note?.id === target.id) {
-      await get().updateNoteMeta({ isPinned: !target.isPinned });
-    } else {
-      await api.patch(`/api/notes/${target.id}`, { isPinned: !target.isPinned });
-      set({ notes: get().notes.map((note) => (note.id === target.id ? { ...note, isPinned: !note.isPinned } : note)) });
+    if (!target) return false;
+    try {
+      if (get().note?.id === target.id) {
+        await get().updateNoteMeta({ isPinned: !target.isPinned });
+      } else {
+        await api.patch(`/api/notes/${target.id}`, { isPinned: !target.isPinned });
+        set({ notes: get().notes.map((note) => (note.id === target.id ? { ...note, isPinned: !note.isPinned } : note)) });
+      }
+      return true;
+    } catch (error) {
+      toast('error', translate('操作失败'), (error as Error).message);
+      return false;
     }
   },
 
   trashNote: async (noteId) => {
     const id = noteId ?? get().note?.id;
-    if (!id) return;
+    if (!id) return false;
     if (isLocalNote(id)) {
       set({ notes: removeFromList(get().notes, id), note: null });
       await removeCachedNote(id);
       await removeOutboxByNote(id);
       await clearDraft(id);
       set({ pendingCount: (await readOutbox()).length });
-      return;
+      return true;
     }
-    await api.delete(`/api/notes/${id}`);
-    set({
-      notes: removeFromList(get().notes, id),
-      note: get().note?.id === id ? null : get().note,
-      total: Math.max(0, get().total - 1),
-    });
-    await persistSnapshot(get());
-    toast('success', translate('笔记已移到回收站'));
+    try {
+      await api.delete(`/api/notes/${id}`);
+      set({
+        notes: removeFromList(get().notes, id),
+        note: get().note?.id === id ? null : get().note,
+        total: Math.max(0, get().total - 1),
+      });
+      await persistSnapshot(get());
+      toast('success', translate('笔记已移到回收站'));
+      return true;
+    } catch (error) {
+      toast('error', translate('删除失败'), (error as Error).message);
+      return false;
+    }
   },
 
   restoreNote: async (noteId) => {
-    await api.post(`/api/notes/${noteId}/restore`);
-    toast('success', translate('笔记已恢复'));
-    await get().refreshAll();
-    await get().openNote(noteId);
+    try {
+      await api.post(`/api/notes/${noteId}/restore`);
+      toast('success', translate('笔记已恢复'));
+      await get().refreshAll();
+      await get().openNote(noteId);
+      return true;
+    } catch (error) {
+      toast('error', translate('恢复失败'), (error as Error).message);
+      return false;
+    }
   },
 
   deletePermanently: async (noteId) => {
     if (isLocalNote(noteId)) {
       set({ notes: removeFromList(get().notes, noteId), note: null });
-      return;
+      return true;
     }
-    await api.delete(`/api/notes/${noteId}/permanent`);
-    set({ notes: removeFromList(get().notes, noteId), note: null });
-    await removeCachedNote(noteId);
-    await persistSnapshot(get());
-    toast('success', translate('彻底删除'));
+    try {
+      await api.delete(`/api/notes/${noteId}/permanent`);
+      set({ notes: removeFromList(get().notes, noteId), note: null });
+      await removeCachedNote(noteId);
+      await persistSnapshot(get());
+      toast('success', translate('彻底删除'));
+      return true;
+    } catch (error) {
+      toast('error', translate('删除失败'), (error as Error).message);
+      return false;
+    }
   },
 
   emptyTrash: async () => {
     const { workspaceId } = get();
-    if (!workspaceId) return;
-    await api.post('/api/notes/empty-trash', { workspaceId });
-    set({ notes: [], total: 0, allTotal: 0 });
-    await persistSnapshot(get());
-    await get().refreshAll();
+    if (!workspaceId) return false;
+    try {
+      await api.post('/api/notes/empty-trash', { workspaceId });
+      set({ notes: [], total: 0, allTotal: 0 });
+      await persistSnapshot(get());
+      await get().refreshAll();
+      return true;
+    } catch (error) {
+      toast('error', translate('操作失败'), (error as Error).message);
+      return false;
+    }
   },
 
   batchAction: async (action, ids) => {
-    const response = await api.post<{ affected: number }>('/api/notes/batch', { action, ids });
-    await get().refreshAll();
-    if (get().note && ids.includes(get().note!.id) && (action === 'trash' || action === 'delete')) {
-      set({ note: null });
-    }
-    await persistSnapshot(get());
-    if (response.affected < ids.length) {
-      toast('warning', translate('部分操作完成'), translate('成功 {done} 项，失败 {failed} 项', { done: response.affected, failed: ids.length - response.affected }));
-    } else {
+    try {
+      const response = await api.post<{ affected: number }>('/api/notes/batch', { action, ids });
+      await get().refreshAll();
+      if (get().note && ids.includes(get().note!.id) && (action === 'trash' || action === 'delete')) {
+        set({ note: null });
+      }
+      await persistSnapshot(get());
+      if (response.affected < ids.length) {
+        toast('warning', translate('部分操作完成'), translate('成功 {done} 项，失败 {failed} 项', { done: response.affected, failed: ids.length - response.affected }));
+        return false;
+      }
       toast('success', translate('操作完成'));
+      return true;
+    } catch (error) {
+      toast('error', translate('操作失败'), (error as Error).message);
+      return false;
     }
   },
 

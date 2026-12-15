@@ -61,11 +61,12 @@ export async function executeImport(input: {
     const parsedNote = input.parsed.notes[index];
     try {
       const folderId = await ensureFolder(parsedNote.folderPath, input.targetFolderId ?? null);
+      const rawContent = parsedNote.contentMd.replace(/360note-attachment:\/\/[0-9a-f-]{36}/g, '');
       const note = await createNote({
         workspaceId: input.workspaceId,
         userId: input.userId,
         title: parsedNote.title,
-        contentMd: parsedNote.contentMd.replace(/360note-attachment:\/\/[0-9a-f-]{36}/g, ''),
+        contentMd: rawContent.length > 2_000_000 ? rawContent.slice(0, 2_000_000) : rawContent,
         folderId,
         tagNames: parsedNote.tags,
       });

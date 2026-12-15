@@ -240,7 +240,7 @@
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 560;
   color: var(--text-soft);
   white-space: nowrap;
@@ -255,7 +255,7 @@
   border-radius: var(--radius-xxs);
   background: var(--blue-soft);
   color: var(--blue-strong);
-  font-size: 9px;
+  font-size: 13px;
   flex: none;
 }
 
@@ -268,7 +268,7 @@
   height: 25px;
   padding: 0 7px;
   border-radius: 5px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--sidebar-text);
   white-space: nowrap;
   overflow: hidden;
@@ -287,7 +287,7 @@
 
 .landing-mock-count {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--sidebar-muted);
 }
@@ -295,7 +295,7 @@
 .landing-mock-label {
   margin: 11px 0 3px;
   padding: 0 7px;
-  font-size: 9px;
+  font-size: 13px;
   font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -312,7 +312,7 @@
 }
 
 .landing-mock-tags span {
-  font-size: 10px;
+  font-size: 13px;
   padding: 2px 5px;
   border-radius: var(--radius-xxs);
   background: var(--surface);
@@ -345,7 +345,7 @@
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
-  font-size: 10.5px;
+  font-size: 13px;
   color: var(--text-faint);
   white-space: nowrap;
   overflow: hidden;
@@ -354,7 +354,7 @@
 .landing-mock-search kbd {
   margin-left: auto;
   font-family: inherit;
-  font-size: 9px;
+  font-size: 13px;
   padding: 1px 4px;
   border: 1px solid var(--line);
   border-radius: 3px;
@@ -379,13 +379,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 7px 7px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 620;
   color: var(--text-soft);
 }
 
 .landing-mock-list-head span {
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-faint);
 }
@@ -402,7 +402,7 @@
 }
 
 .landing-mock-note-title {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -412,7 +412,7 @@
 
 .landing-mock-note-excerpt {
   margin-top: 4px;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--text-tertiary);
   display: -webkit-box;
@@ -426,7 +426,7 @@
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  font-size: 9px;
+  font-size: 13px;
   color: var(--text-faint);
 }
 
@@ -464,7 +464,7 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
-  font-size: 10px;
+  font-size: 13px;
   color: var(--text-tertiary);
   white-space: nowrap;
   overflow: hidden;
@@ -480,7 +480,7 @@
   align-items: center;
   gap: 4px;
   flex: none;
-  font-size: 9.5px;
+  font-size: 13px;
   color: var(--text-tertiary);
 }
 
@@ -506,20 +506,20 @@
 
 .landing-mock-meta {
   margin-top: 5px;
-  font-size: 9.5px;
+  font-size: 13px;
   color: var(--text-faint);
 }
 
 .landing-mock-editor p {
   margin: 10px 0 0;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.65;
   color: var(--text-secondary);
 }
 
 .landing-mock-section-title {
   margin-top: 13px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--text);
 }
@@ -527,7 +527,7 @@
 .landing-mock-steps {
   margin: 6px 0 0;
   padding-left: 14px;
-  font-size: 10.5px;
+  font-size: 13px;
   line-height: 1.65;
   color: var(--text-secondary);
 }
@@ -540,7 +540,7 @@
   border-left: 2px solid var(--blue);
   border-radius: 0 5px 5px 0;
   background: var(--blue-faint);
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--text-soft);
 }

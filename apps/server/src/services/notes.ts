@@ -558,6 +558,8 @@ export async function updateNote(input: {
   tagNames?: string[];
   reason?: 'auto' | 'manual' | 'restore' | 'import' | 'conflict';
   touchOpened?: boolean;
+  /** Public share edits must not rewrite wiki links in other notes. */
+  propagateLinks?: boolean;
 }): Promise<{ note: Note; linkUpdates: number }> {
   const initial = await getNoteRow(input.noteId);
   if (!initial) throw errors.notFound('笔记不存在');
@@ -680,7 +682,7 @@ export async function updateNote(input: {
   });
 
   let linkUpdates = 0;
-  if (!vault && result.oldTitle && result.title !== result.oldTitle) {
+  if (input.propagateLinks !== false && !vault && result.oldTitle && result.title !== result.oldTitle) {
     linkUpdates = await propagateTitleRename(result.workspaceId, input.userId, result.oldTitle, result.title, input.noteId);
   }
   return { note: result.note, linkUpdates };

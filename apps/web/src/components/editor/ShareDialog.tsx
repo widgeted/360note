@@ -22,6 +22,7 @@ import type { Note, ShareLink, SharePermission } from '@360note/shared';
 import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 import { copyText, formatFullDate } from '../../lib/utils';
+import { cn } from '../../lib/utils';
 import { Modal } from '../Modal';
 import { toast } from '../../stores/toast';
 
@@ -115,10 +116,8 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
     }
   }
 
-  const activeShares = shares.filter((share) => {
-    if (share.revokedAt) return false;
-    return !share.expiresAt || new Date(share.expiresAt).getTime() > Date.now();
-  });
+  const isExpired = (share: ShareLink) => Boolean(share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now());
+  const activeShares = shares.filter((share) => !share.revokedAt && !isExpired(share));
   const customExpiryValid = expiry !== 'custom' || Boolean(customDate && new Date(customDate).getTime() > Date.now());
 
   return (
@@ -146,7 +145,7 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
               <div>{t('此笔记已有有效分享。访客看到的是最新版本；之后继续编辑，访客刷新即可看到更新。如需固定内容，请撤销分享或导出副本。')}</div>
             </div>
           )}
-          <div className="share-permission-list">
+          <div className="share-permission-list" role="radiogroup" aria-label={t('分享权限')}>
             {(
               [
                 { value: 'view', icon: <Eye size={15} />, name: t('仅查看'), desc: t('获得链接的人可以阅读，但不能修改或评论。') },
@@ -157,6 +156,8 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
               <button
                 key={option.value}
                 type="button"
+                role="radio"
+                aria-checked={permission === option.value}
                 className={`share-permission-option ${permission === option.value ? 'selected' : ''}`}
                 onClick={() => setPermission(option.value)}
               >
@@ -205,7 +206,10 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
                   <option value="custom">{t('指定日期')}</option>
                 </select>
                 {expiry === 'custom' && (
-                  <input className="input" type="datetime-local" value={customDate} onChange={(event) => setCustomDate(event.target.value)} style={{ marginTop: 6 }} />
+                  <>
+                    <input className="input" type="datetime-local" value={customDate} onChange={(event) => setCustomDate(event.target.value)} style={{ marginTop: 6 }} />
+                    {!customExpiryValid && <span className="field-hint">{t('请选择晚于当前时间的日期')}</span>}
+                  </>
                 )}
               </div>
             </div>
@@ -248,10 +252,12 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
               <div className="context-empty">{t('还没有分享链接。选择权限后点击“创建分享链接”。')}</div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                {shares.map((share) => (
-                  <div key={share.id} className={share.revokedAt ? 'share-item is-revoked' : 'share-item'}>
+                {shares.map((share) => {
+                  const expired = isExpired(share);
+                  return (
+                  <div key={share.id} className={cn('share-item', share.revokedAt ? 'is-revoked' : expired && 'is-expired')}>
                     <div className="share-item-top">
-                      {share.url ? (
+                      {share.url && !share.revokedAt && !expired ? (
                         <a
                           className="share-item-url"
                           href={share.url}
@@ -262,12 +268,12 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
                           {share.url}
                         </a>
                       ) : (
-                        <span className="share-item-url is-missing">{t('链接不可用')}</span>
+                        <span className="share-item-url is-missing">{share.url ?? t('链接不可用')}</span>
                       )}
                       <div className="share-item-actions">
                         {!share.revokedAt ? (
                           <>
-                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copy(share)}>
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copy(share)} disabled={expired}>
                               {copied === share.id ? <Check size={13} /> : <Copy size={13} />} {copied === share.id ? t('已复制') : t('复制')}
                             </button>
                             <button
@@ -295,19 +301,21 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
                         </span>
                         {share.hasPassword && <span className="share-item-note"><LockKeyhole size={12} />{t('需要密码')}</span>}
                         {share.revokedAt && <span className="badge">{t('已撤销')}</span>}
+                        {!share.revokedAt && expired && <span className="badge badge-red">{t('已过期')}</span>}
                         <span><CalendarDays size={13} />{t('创建于 {date}', { date: formatFullDate(share.createdAt) })}</span>
                         <span><Clock3 size={13} />{share.expiresAt ? t('到期于 {date}', { date: formatFullDate(share.expiresAt) }) : t('永不过期')}</span>
                         <span><Eye size={13} />{t('浏览 {n}', { n: share.viewCount })}</span>
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
           <div className="banner banner-warning" style={{ marginTop: 18 }}>
             <ShieldAlert size={15} />
-            <div>{t('分享链接可能被搜索引擎索引。请勿在公开笔记中放入密码、密钥或个人隐私。')}</div>
+            <div>{t('任何拿到链接的人都能访问分享页（页面不会被搜索引擎索引）。请勿在公开笔记中放入密码、密钥或个人隐私。')}</div>
           </div>
         </>
       )}

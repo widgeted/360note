@@ -48,6 +48,7 @@ export function ImportWizard({ open, onClose, workspaceId }: { open: boolean; on
   }
 
   function close() {
+    if (step === 'analyzing' || step === 'importing') return;
     pollId.current++;
     reset();
     onClose();
@@ -143,6 +144,7 @@ export function ImportWizard({ open, onClose, workspaceId }: { open: boolean; on
     <Modal
       open={open}
       onClose={close}
+      closeOnOverlay={step !== 'analyzing' && step !== 'importing'}
       title={t('导入笔记')}
       description={step === 'choose' ? t('支持 Markdown、HTML、Evernote、Notion、CSV、JSON 和 ZIP。导入会创建新笔记，不会修改已有内容。') : undefined}
       size="lg"

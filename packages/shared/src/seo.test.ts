@@ -39,6 +39,16 @@ describe('getPageSeo', () => {
     expect(zh.title.length).toBeLessThan(70);
   });
 
+  it('never claims end-to-end encryption or a subscription on public copy', () => {
+    const forbidden = /端到端|end-to-end|E2EE|订阅|subscription/i;
+    for (const path of PUBLIC_SEO_PATHS) {
+      for (const locale of ['zh-CN', 'en'] as const) {
+        const seo = getPageSeo(path, locale);
+        expect(`${seo.title} ${seo.description} ${seo.keywords.join(' ')}`).not.toMatch(forbidden);
+      }
+    }
+  });
+
   it('gives each public page its own title and description', () => {
     const titles = PUBLIC_SEO_PATHS.map((path) => getPageSeo(path, 'zh-CN').title);
     expect(new Set(titles).size).toBe(PUBLIC_SEO_PATHS.length);

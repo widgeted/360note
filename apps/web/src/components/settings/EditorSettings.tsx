@@ -49,9 +49,9 @@ export default function EditorSettings() {
             <div className="setting-row-desc">{t('对之后新建的笔记生效。已有笔记会记住各自上次使用的模式，你也可以在编辑器底部随时切换。')}</div>
           </div>
           <div className="setting-row-control">
-            <div className="segmented">
-              <button type="button" className={format === 'rich' ? 'active' : ''} onClick={() => { setFormat('rich'); void persist({ defaultNoteFormat: 'rich' }); }}>{t('富文本')}</button>
-              <button type="button" className={format === 'markdown' ? 'active' : ''} onClick={() => { setFormat('markdown'); void persist({ defaultNoteFormat: 'markdown' }); }}>Markdown</button>
+            <div className="segmented" role="radiogroup" aria-label={t('默认笔记格式')}>
+              <button type="button" role="radio" aria-checked={format === 'rich'} className={format === 'rich' ? 'active' : ''} onClick={() => { setFormat('rich'); void persist({ defaultNoteFormat: 'rich' }); }}>{t('富文本')}</button>
+              <button type="button" role="radio" aria-checked={format === 'markdown'} className={format === 'markdown' ? 'active' : ''} onClick={() => { setFormat('markdown'); void persist({ defaultNoteFormat: 'markdown' }); }}>Markdown</button>
             </div>
           </div>
         </div>
@@ -63,6 +63,8 @@ export default function EditorSettings() {
           <div className="setting-row-control">
             <button
               type="button"
+              role="switch"
+              aria-checked={spellcheck}
               className={`switch ${spellcheck ? 'on' : ''}`}
               onClick={() => {
                 const next = !spellcheck;

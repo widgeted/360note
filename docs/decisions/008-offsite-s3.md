@@ -1,6 +1,6 @@
 # ADR-008: Offsite backups and attachments via S3-compatible object storage
 
-- Status: accepted
+- Status: accepted (updated 2026-12: in-app remote objects, verification and direct workspace restore are implemented; local attachment copies are cleaned up after migration)
 - Date: 2026-11-08
 
 ## Context
@@ -16,7 +16,7 @@ Backups stored on the same server do not protect against server loss or ransomwa
 - Connection test uses `ListObjectsV2`.
 - Full-site backups upload automatically when backup copies are enabled; the archive also includes attachments that exist only in object storage.
 - Enabling attachment storage migrates local files first (skip when path/name/size already match), then switches new uploads. Disabling downloads and verifies every attachment before switching back; remote purge is optional.
-- No in-app remote listing/direct workspace restore: download the object from the provider and use “Upload backup file”.
+- The admin UI lists remote objects, verifies them, and can restore a workspace backup directly from object storage; uploading a downloaded backup file also remains supported.
 - Credentials are stored encrypted with `NOTE360_MASTER_KEY`; the secret is never returned to the client.
 - Connection identity changes are blocked while any attachment is remote, preventing broken links.
 
@@ -26,5 +26,5 @@ Backups stored on the same server do not protect against server loss or ransomwa
 - Operators must configure provider permissions (put/delete/list), lifecycle rules and a private bucket.
 - Offsite copies are outside the app's retention UI; provider lifecycle policy should align.
 - No additional vendor lock-in: any S3-compatible endpoint works.
-- Local copies are retained after enabling as a safety net; deleting an attachment removes both local and remote copies.
+- After enabling attachment storage, migration verifies remote copies and then cleans up eligible local copies; deleting an attachment removes both local and remote copies.
 - Migration state is in-process; after a restart, re-run the migration. Per-row routing keeps attachments readable in the meantime.

@@ -310,12 +310,16 @@ async function main(): Promise<void> {
     return;
   }
   if (command === 'version' || command === '--version') {
+    const args = parseArgs(rest);
+    if (jsonOutput(args)) return printJson({ version: packageVersion() });
     console.log(packageVersion());
     return;
   }
   if (command === 'login') return cmdLogin(parseArgs(rest));
   if (command === 'logout') {
+    const args = parseArgs(rest);
     clearConfig();
+    if (jsonOutput(args)) return printJson({ ok: true, loggedOut: true });
     console.log('已退出登录');
     return;
   }

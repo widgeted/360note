@@ -44,7 +44,7 @@ apt-get install -y nginx postgresql postgresql-contrib certbot python3-certbot-n
   rsync unzip curl ca-certificates
 ```
 
-- Node.js ≥ 22（本机 `/usr/local/bin/node`，systemd 已按此路径配置；若不同，修改 service）。
+- Node.js ≥ 22（生产本机为 `/opt/node22/bin/node`，`deploy/360note.service` 与部署脚本使用该路径；若不同，修改 service）。
 - Chromium 用于 PDF；tesseract/poppler 用于 OCR；不装也能运行，相关功能会降级。
 
 ### 2.2 系统用户与目录
@@ -89,10 +89,10 @@ openssl rand -base64 32  # NOTE360_MASTER_KEY（必须 32 字节）
 - `NOTE360_DATA_DIR=/var/lib/360note`
 - `WEB_DIST=/opt/360note/apps/web/dist`
 - `NOTE360_ENV_FILE=/etc/360note/360note.env`
-- `REGISTRATION_MODE=open`（或 `invite` + `REGISTRATION_INVITE_CODE=...`）
-- `BOOTSTRAP_ADMIN_EMAIL=owner@example.com`（可选，强烈建议：把首个实例管理员固定为这个邮箱；未设置时首个完成邮箱验证的注册者会成为管理员）
+- `REGISTRATION_MODE=invite`（公开注册用 `open`）并设置 `REGISTRATION_INVITE_CODE=...`；全新生产实例建议先关闭公开注册
+- `BOOTSTRAP_ADMIN_EMAIL=you@your-real-domain.com`（强烈建议：把首个实例管理员固定为真实可收信邮箱；`example.com`/`.test`/`.invalid` 等保留域名会被邮件校验拒绝；未设置且注册开放时，首个完成邮箱验证的注册者会成为管理员）
 - `OCR_ENABLED=true`（已安装 OCR 时）
-- `NODE_ENV=production`
+- `NODE_ENV=production`（生产环境必须设置；`SESSION_SECRET` 需至少 32 字符随机值，占位符会被启动拒绝）
 
 ### 邮件发送红线
 
@@ -143,13 +143,9 @@ systemctl daemon-reload && systemctl restart 360note
 ### 2.7 Nginx 与 TLS
 
 ```bash
-# 1) 先启用 HTTP-only 配置，确保 ACME challenge 与应用可访问
-cp deploy/nginx-360note-dual-domain.conf /etc/nginx/sites-available/360note
-ln -sf /etc/nginx/sites-available/360note /etc/nginx/sites-enabled/360note
-rm -f /etc/nginx/sites-enabled/default
-mkdir -p /var/www/html/.well-known/acme-challenge
-nginx -t && systemctl reload nginx
-
+# 1) 先用 certbot --standalone / HTTP-only 最小配置签发证书（不要直接复制含 listen 443 的 TLS 模板：
+#    TLS 模板引用了尚不存在的证书路径，nginx -t 会失败）。
+#    例如临时用只含 80 server 块（/.well-known/acme-challenge/ + 301）的配置启动，再执行下方签发命令。
 # 2) 用 webroot 签发证书（不注册邮箱，避免任何邮件）
 certbot certonly --webroot -w /var/www/html \
   -d 360note.com -d www.360note.com \
@@ -161,10 +157,21 @@ mkdir -p /var/www/360note-errors
 cp deploy/errors/maintenance.html /var/www/360note-errors/maintenance.html
 chmod 644 /var/www/360note-errors/maintenance.html
 
-# 4) 切换到完整 TLS 配置
-# 生产模板为 deploy/nginx-360note-dual-domain.conf（双域名 + BT 证书路径）
+# 4) 证书就绪后切换到完整双域名 TLS 配置
+#    - 使用 Let's Encrypt 时，把模板里的 ssl_certificate 路径改为 /etc/letsencrypt/live/...（或你的 ACME 客户端路径）。
+#    - 使用 BT 面板时路径为 /www/server/panel/vhost/cert/<domain>/{fullchain,privkey}.pem，且 vhost 放在 /www/server/panel/vhost/nginx/。
+cp deploy/nginx-360note-dual-domain.conf /etc/nginx/sites-available/360note
+# 按实际证书路径修改后：
+ln -sf /etc/nginx/sites-available/360note /etc/nginx/sites-enabled/360note
 nginx -t && systemctl reload nginx
 ```
+
+> **源站防护（必须）**：`deploy/nginx-360note-dual-domain.conf` 只允许 Cloudflare 边缘网段与本机访问 443（`geo $realip_remote_addr` + `return 403`），并用 `set_real_ip_from` + `real_ip_header CF-Connecting-IP` 仅在来源是 Cloudflare 时还原客户端 IP；不再把任意请求头 `CF-Connecting-IP` 当作可信地址。部署后必须验证：
+> ```bash
+> curl -s -o /dev/null -w '%{http_code}\n' --resolve 360note.com:443:<源站IP> https://360note.com/health -k   # 期望 403
+> curl -fsS https://360note.com/health                                                                     # 期望 200
+> ```
+> Cloudflare 网段会更新：定期对照 <https://www.cloudflare.com/ips-v4> 与 <https://www.cloudflare.com/ips-v6> 更新模板中的 `geo` 与 `set_real_ip_from` 列表。不要仅靠开启 ufw 放行所有来源的 443；源站 443 必须只接受 Cloudflare（或启用 Authenticated Origin Pulls）。
 
 > 完整 TLS 配置下，已存在的静态文件（`/assets/`、图标、`robots.txt`、`sitemap*.xml`、IndexNow key、`sw.js`）由 Nginx 直接返回；其余路径通过 `try_files $uri @node` 回退到 Node。HTML 入口（`/`、`/index.html`）必须由 Node 输出，因为实例管理→站点里的验证/统计代码是运行时注入到 `<head>` 的。只把 `/api/` 与 `/health` 反代、而让 Nginx 直接返回 `index.html`，会导致保存的站点代码不生效。
 >
@@ -191,11 +198,9 @@ curl -I https://360note.com
 ### 2.8 防火墙/端口
 
 ```bash
-# 示例（如使用 ufw；本机当前未启用 ufw）
-ufw allow 22/tcp
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw enable
+# 注意：443 的来源限制由 Nginx 的 Cloudflare 源站 ACL 强制执行（见 2.7）。
+# 若启用 ufw，务必先放行 SSH，再只允许 Cloudflare 网段访问 80/443（可用 ufw allow from <CF CIDR> to any port 443 proto tcp），
+# 不要无差别 `ufw allow 443/tcp` 后再依赖应用层；验证 `ss -tlnp` 中 8787 只监听 127.0.0.1。
 ```
 
 确保 PostgreSQL(5432)、Redis(6379)、Node(8787) 只监听 127.0.0.1。检查：
@@ -208,7 +213,7 @@ ss -tlnp
 
 ```bash
 curl -fsS https://360note.com/health | jq .
-# {"ok":true,"version":"0.1.38","time":"...","database":true}
+# {"ok":true,"version":"0.4.1","time":"...","database":true}
 ```
 
 ---
@@ -220,10 +225,14 @@ curl -fsS https://360note.com/health | jq .
 **推荐做法：** 部署完成后立即通过浏览器或 API 注册管理员，保存恢复密钥，不要让公开访客抢注。
 
 ```bash
-# 示例：用强密码 + 管理员邮箱注册；密码/恢复密钥只保存在密码管理器
+# 示例：先发送邮箱验证码，再用强密码 + 6 位 emailCode 注册；密码/恢复密钥只保存在密码管理器
+curl -fsS -X POST https://360note.com/api/auth/email-code \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"you@your-real-domain.com","purpose":"register"}' | jq .
+# 从邮箱读取 6 位验证码后：
 curl -fsS -c /tmp/nh-admin.jar \
   -H 'Content-Type: application/json' -H 'X-360note-CSRF: 1' \
-  -d '{"email":"admin@360note.com","displayName":"360note 管理员","password":"<强密码>","locale":"zh-CN"}' \
+  -d '{"email":"you@your-real-domain.com","displayName":"360note 管理员","password":"<强密码>","locale":"zh-CN","emailCode":"<6位验证码>"}' \
   https://360note.com/api/auth/register | jq .
 ```
 
@@ -426,7 +435,7 @@ curl -fsS https://360note.com/health
 
 ### 9.3 PDF 导出 501
 
-- 未安装 Chromium 或路径不在 `/usr/bin/chromium` / `chromium` / `google-chrome`；可用 `CHROMIUM_PATH=/usr/bin/chromium` 指定。
+- 未安装 Chromium 或路径不在 `/usr/bin/chromium` / `chromium` / `google-chrome`；可在 `/etc/360note/360note.env` 设置 `CHROMIUM_PATH=/usr/bin/chromium`。
 - systemd 非 root 运行时 Chromium 需要可写的 `HOME`/`XDG_*` 与 `--user-data-dir`；应用已自动创建临时目录。检查 journal 中的 `PDF export failed`。
 - 仍失败可改用 HTML 打印为 PDF。
 

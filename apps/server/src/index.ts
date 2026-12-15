@@ -33,6 +33,7 @@ import templateRoutes from './routes/templates.js';
 import { loadPublicShare } from './routes/shares.js';
 import { renderShareBody, renderShareBootstrap, renderShareHeadTags, renderShareMarkdown, shareDescription, shareOgImage } from './lib/share-page.js';
 import { originFromRequest } from './lib/origin.js';
+import { redactUrl } from './lib/log-redact.js';
 import { resumePendingOcr } from './lib/ocr.js';
 import { getSiteHeadCode } from './services/site.js';
 import { escapeHtml, localizeShell, shellSeo } from './lib/seo-shell.js';
@@ -142,6 +143,11 @@ anyone with it can read (and, if the owner allowed it, comment or edit).
 - POST /api/public/shares/<token>/comments {body, guestName?} when comments are enabled.
 - PUT /api/public/shares/<token>/note {contentMd, baseVersion, guestName?} when editing is enabled.
 - GET /api/public/shares/<token>/attachments/<attachment-id> — image/file bytes.
+- Password-protected shares: POST /api/public/shares/<token>/unlock {password}
+  returns { accessToken }. Send it as the x-share-access header on /s/<token>
+  and /api/public/shares/<token>... requests (2 hour lifetime; browsers also get
+  a SameSite=Lax cookie for /api/public). Public share mutations do not require
+  X-360note-CSRF.
 
 Share pages are noindex; do not publish capability URLs in public places.
 `;
@@ -227,34 +233,42 @@ interface ShellOverrides {
 
 function applyShellOverrides(html: string, overrides: ShellOverrides): string {
   let out = html;
+  const replaceLiteral = (needle: string, replacement: string) => {
+    // Function replacer: note text containing `$&`, `$'` or `$` must not be
+    // interpreted as String.replace patterns.
+    out = out.replace(needle, () => replacement);
+  };
+  const replaceTag = (pattern: RegExp, replacement: string) => {
+    out = out.replace(pattern, () => replacement);
+  };
+  const replaceMeta = (pattern: RegExp, value: string) => {
+    out = out.replace(pattern, (_match, prefix: string, suffix: string) => `${prefix}${value}${suffix}`);
+  };
   if (overrides.title) {
     const title = escapeHtml(overrides.title);
-    out = out
-      .replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`)
-      .replace(/(<meta property="og:title" content=")[^"]*(")/i, `$1${title}$2`)
-      .replace(/(<meta name="twitter:title" content=")[^"]*(")/i, `$1${title}$2`);
+    replaceTag(/<title>[^<]*<\/title>/i, `<title>${title}</title>`);
+    replaceMeta(/(<meta property="og:title" content=")[^"]*(")/i, title);
+    replaceMeta(/(<meta name="twitter:title" content=")[^"]*(")/i, title);
   }
   if (overrides.description) {
     const description = escapeHtml(overrides.description);
-    out = out
-      .replace(/(<meta name="description" content=")[^"]*(")/i, `$1${description}$2`)
-      .replace(/(<meta property="og:description" content=")[^"]*(")/i, `$1${description}$2`)
-      .replace(/(<meta name="twitter:description" content=")[^"]*(")/i, `$1${description}$2`);
+    replaceMeta(/(<meta name="description" content=")[^"]*(")/i, description);
+    replaceMeta(/(<meta property="og:description" content=")[^"]*(")/i, description);
+    replaceMeta(/(<meta name="twitter:description" content=")[^"]*(")/i, description);
   }
   if (overrides.ogImage) {
     const image = escapeHtml(overrides.ogImage);
-    out = out
-      .replace(/(<meta property="og:image" content=")[^"]*(")/i, `$1${image}$2`)
-      .replace(/(<meta name="twitter:image" content=")[^"]*(")/i, `$1${image}$2`);
+    replaceMeta(/(<meta property="og:image" content=")[^"]*(")/i, image);
+    replaceMeta(/(<meta name="twitter:image" content=")[^"]*(")/i, image);
   }
   if (overrides.headTags?.length) {
-    out = out.replace('</head>', `  ${overrides.headTags.join('\n  ')}\n  </head>`);
+    replaceLiteral('</head>', `  ${overrides.headTags.join('\n  ')}\n  </head>`);
   }
   if (overrides.bodyHtml) {
-    out = out.replace('<div id="root"></div>', `<div id="root">${overrides.bodyHtml}</div>`);
+    replaceLiteral('<div id="root"></div>', `<div id="root">${overrides.bodyHtml}</div>`);
   }
   if (overrides.bodyScript) {
-    out = out.replace('</body>', `  ${overrides.bodyScript}\n  </body>`);
+    replaceLiteral('</body>', `  ${overrides.bodyScript}\n  </body>`);
   }
   return out;
 }
@@ -312,7 +326,7 @@ async function buildServer() {
     global: true,
     max: 600,
     timeWindow: '1 minute',
-    allowList: (request) => !request.url.startsWith('/api/'),
+    allowList: (request) => !request.url.startsWith('/api/') && /^\/(?:assets|icons|fonts)\//.test(request.url),
     keyGenerator: (request) => request.ip,
   });
   await app.register(multipart, {
@@ -325,7 +339,7 @@ async function buildServer() {
     const language = requestLanguage(request.headers as Record<string, unknown>);
     const localize = (message: string) => localizeMessage(message, language);
     if (error instanceof AppError) {
-      if (error.statusCode >= 500) app.log.error({ error, stack: error.stack, url: request.url }, 'request failed');
+      if (error.statusCode >= 500) app.log.error({ error, stack: error.stack, url: redactUrl(request.url) }, 'request failed');
       const payload = errorPayload(error);
       payload.error.message = localize(payload.error.message);
       return reply.status(error.statusCode).send(payload);
@@ -341,7 +355,7 @@ async function buildServer() {
         error: { code: error.code || 'BAD_REQUEST', message: localize('请求无效') },
       });
     }
-    app.log.error({ error, stack: error.stack, url: request.url }, 'unhandled error');
+    app.log.error({ error, stack: error.stack, url: redactUrl(request.url) }, 'unhandled error');
     return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: localize('服务器内部错误') } });
   });
 
@@ -390,7 +404,9 @@ async function buildServer() {
   // browser without JS, a crawler, or a chat AI given only the link can read
   // the whole note. ?format=markdown / Accept: text/markdown gives clean
   // source with absolute attachment URLs; ?format=json mirrors the public API.
-  app.get('/s/:token', async (request, reply) => {
+  app.get('/s/:token', {
+    config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
     const host = (request.headers['x-forwarded-host'] as string | undefined) ?? request.headers.host;
     const rawToken = (request.params as { token?: string }).token ?? '';
     if (!/^[A-Za-z0-9_-]{8,128}$/.test(rawToken)) {

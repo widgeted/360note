@@ -80,26 +80,28 @@ export async function consumeEmailCode(
   purpose: EmailCodePurpose,
   code: string,
 ): Promise<boolean> {
-  const row = await one<{ id: string; code_hash: string; attempts: number; expires_at: Date }>(
-    `SELECT id, code_hash, attempts, expires_at FROM email_codes
-     WHERE lower(email) = lower($1) AND purpose = $2 AND consumed_at IS NULL
-     ORDER BY created_at DESC LIMIT 1`,
-    [email, purpose],
-  );
-  if (!row) return false;
-  if (row.expires_at.getTime() <= Date.now() || row.attempts >= MAX_ATTEMPTS) return false;
-
-  const expected = row.code_hash;
-  const actual = codeHash(email, purpose, code.replace(/\s/g, ''));
-  if (safeEqual(expected, actual)) {
-    // Atomic consume: two concurrent recovery/registration requests must not
-    // both succeed with the same code.
-    const consumed = await one<{ id: string }>(
-      'UPDATE email_codes SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL RETURNING id',
-      [row.id],
+  return transaction(async (client) => {
+    const result = await client.query<{ id: string; code_hash: string; attempts: number; expires_at: Date }>(
+      `SELECT id, code_hash, attempts, expires_at FROM email_codes
+       WHERE lower(email) = lower($1) AND purpose = $2 AND consumed_at IS NULL
+       ORDER BY created_at DESC LIMIT 1
+       FOR UPDATE`,
+      [email, purpose],
     );
-    return Boolean(consumed);
-  }
-  await query('UPDATE email_codes SET attempts = attempts + 1 WHERE id = $1 AND consumed_at IS NULL', [row.id]);
-  return false;
+    const row = result.rows[0];
+    if (!row) return false;
+    if (row.expires_at.getTime() <= Date.now() || row.attempts >= MAX_ATTEMPTS) return false;
+    const actual = codeHash(email, purpose, code.replace(/\s/g, ''));
+    if (safeEqual(row.code_hash, actual)) {
+      const consumed = await client.query<{ id: string }>(
+        'UPDATE email_codes SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL RETURNING id',
+        [row.id],
+      );
+      return Boolean(consumed.rowCount);
+    }
+    // Reserve the attempt under the row lock so concurrent guesses cannot all
+    // read the same pre-increment count.
+    await client.query('UPDATE email_codes SET attempts = attempts + 1 WHERE id = $1 AND consumed_at IS NULL', [row.id]);
+    return false;
+  });
 }

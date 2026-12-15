@@ -402,7 +402,7 @@ export default function SecuritySettings() {
         ) : setup ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'center', padding: 12, background: '#fff', borderRadius: 9, border: '1px solid var(--line)' }}>
-              <img src={setup.qr} alt="2FA QR" width={210} height={210} />
+              <img src={setup.qr} alt={t('两步验证二维码')} width={210} height={210} />
             </div>
             <div className="field">
               <label>{t('无法扫描？手动输入密钥')}</label>

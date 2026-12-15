@@ -32,6 +32,7 @@ export function VaultLockScreen({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteName, setDeleteName] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -84,13 +85,14 @@ export function VaultLockScreen({
   async function deleteSpace() {
     if (deleteName.trim() !== workspace.name.trim()) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       await api.delete(`/api/workspaces/${workspace.id}`);
       await useAuthStore.getState().refresh();
       setDeleteOpen(false);
       onSwitch();
     } catch (err) {
-      setError((err as Error).message);
+      setDeleteError((err as Error).message);
     } finally {
       setDeleting(false);
     }
@@ -215,20 +217,21 @@ export function VaultLockScreen({
         <button type="button" className="vault-lock-switch" onClick={onSwitch}>
           <ArrowLeft size={14} /> {t('切换到其他空间')}
         </button>
-        <button type="button" className="vault-lock-danger" onClick={() => { setDeleteName(''); setDeleteOpen(true); }}>
+        <button type="button" className="vault-lock-danger" onClick={() => { setDeleteName(''); setDeleteError(null); setDeleteOpen(true); }}>
           {t('忘记密码和恢复密钥？删除此空间')}
         </button>
       </div>
 
       <Modal
         open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
+        onClose={() => { if (!deleting) { setDeleteOpen(false); setDeleteError(null); } }}
+        closeOnOverlay={!deleting}
         title={t('删除加密空间？')}
         description={t('这会永久删除空间内的笔记、版本和附件。没有密码或恢复密钥时，内容无法恢复。')}
         size="sm"
         footer={
           <>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDeleteOpen(false)}>{t('取消')}</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setDeleteOpen(false); setDeleteError(null); }} disabled={deleting}>{t('取消')}</button>
             <button type="button" className="btn btn-danger btn-sm" onClick={() => void deleteSpace()} disabled={deleting || deleteName.trim() !== workspace.name.trim()}>
               {deleting ? <span className="spinner" /> : null} {t('永久删除')}
             </button>
@@ -239,6 +242,7 @@ export function VaultLockScreen({
           <label htmlFor="vault-delete-confirm">{t('输入空间名称“{name}”确认', { name: workspace.name })}</label>
           <input id="vault-delete-confirm" className="input" value={deleteName} onChange={(event) => setDeleteName(event.target.value)} autoComplete="off" />
         </div>
+        {deleteError && <div className="form-error" role="alert">{deleteError}</div>}
       </Modal>
     </div>
   );

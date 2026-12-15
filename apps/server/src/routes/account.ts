@@ -4,7 +4,7 @@ import { many, one, transaction } from '../db.js';
 import { clearSessionCookie, clientIp, requireAuth } from '../auth.js';
 import { audit } from '../lib/audit.js';
 import { errors } from '../lib/errors.js';
-import { verifyPassword } from '../lib/passwords.js';
+import { verifyCurrentPassword } from '../lib/account-lock.js';
 import { parse } from '../lib/validate.js';
 import { deleteAttachment, deleteBackupFile } from '../lib/storage.js';
 import { cleanupNotesMedia } from '../services/media.js';
@@ -54,7 +54,7 @@ export default async function accountRoutes(app: FastifyInstance) {
   app.delete('/api/me', async (request, reply) => {
     const auth = requireAuth(request);
     const body = parse(z.object({ password: z.string().min(1), confirm: z.literal('DELETE') }), request.body);
-    if (!(await verifyPassword(body.password, auth.user.password_hash))) throw errors.badRequest('密码不正确');
+    await verifyCurrentPassword(auth.user, body.password);
 
     const owned = await many<{ id: string; kind: string; member_count: string; owner_id: string }>(
       `SELECT w.id, w.kind, w.owner_id, (SELECT count(*)::text FROM workspace_members wm WHERE wm.workspace_id = w.id) AS member_count

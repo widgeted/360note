@@ -103,7 +103,9 @@ export function renderShareHeadTags(payload: PublicShare, origin: string, token:
 }
 
 export function renderShareBootstrap(payload: PublicShare): string {
-  return `<script type="application/json" id="nh-share-bootstrap">${JSON.stringify(payload).replace(/</g, '\\u003c')}</script>`;
+  // A data attribute on a <script> element cannot be forged from Markdown
+  // (sanitize-html strips script tags), unlike a DOM id that user HTML may set.
+  return `<script type="application/json" data-share-bootstrap="1">${JSON.stringify(payload).replace(/</g, '\\u003c')}</script>`;
 }
 
 export function shareOgImage(payload: PublicShare, origin: string): string | null {

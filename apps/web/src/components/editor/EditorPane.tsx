@@ -499,9 +499,13 @@ export function EditorPane({
       return;
     }
     let active = true;
-    api.get<{ shares: Array<{ revokedAt: string | null }> }>(`/api/notes/${note.id}/shares`)
+    api.get<{ shares: Array<{ revokedAt: string | null; expiresAt: string | null }> }>(`/api/notes/${note.id}/shares`)
       .then((response) => {
-        if (active) setHasActiveShare(response.shares.some((share) => !share.revokedAt));
+        if (active) {
+          setHasActiveShare(
+            response.shares.some((share) => !share.revokedAt && (!share.expiresAt || new Date(share.expiresAt).getTime() > Date.now())),
+          );
+        }
       })
       .catch(() => {
         if (active) setHasActiveShare(false);
@@ -760,6 +764,7 @@ export function EditorPane({
   }
 
   function startVoice() {
+    if (!note || !note.canEdit || note.trashedAt) return;
     const SpeechRecognition =
       (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
@@ -799,6 +804,7 @@ export function EditorPane({
   }
 
   function insertSummary(summary: string) {
+    if (!note || !note.canEdit || note.trashedAt) return;
     const addition = `\n\n## ${t('摘要')}\n\n${summary}\n`;
     if (editor) {
       editor.chain().focus().insertContent(markdownToEditorHtml(addition)).run();
@@ -918,20 +924,30 @@ export function EditorPane({
             {(close) => (
               <>
                 <div className="menu-label">{t('笔记操作')}</div>
-                <MenuItem icon={note.isPinned ? <PinOff size={14} /> : <Pin size={14} />} onClick={() => { close(); void updateNoteMeta({ isPinned: !note.isPinned }); }}>
-                  {note.isPinned ? t('取消置顶') : t('置顶')}
-                </MenuItem>
-                <MenuItem icon={note.isFavorite ? <StarOff size={14} /> : <Star size={14} />} onClick={() => { close(); void updateNoteMeta({ isFavorite: !note.isFavorite }); }}>
-                  {note.isFavorite ? t('取消收藏') : t('收藏')}
-                </MenuItem>
+                {!readOnly && (
+                  <>
+                    <MenuItem icon={note.isPinned ? <PinOff size={14} /> : <Pin size={14} />} onClick={() => { close(); void updateNoteMeta({ isPinned: !note.isPinned }); }}>
+                      {note.isPinned ? t('取消置顶') : t('置顶')}
+                    </MenuItem>
+                    <MenuItem icon={note.isFavorite ? <StarOff size={14} /> : <Star size={14} />} onClick={() => { close(); void updateNoteMeta({ isFavorite: !note.isFavorite }); }}>
+                      {note.isFavorite ? t('取消收藏') : t('收藏')}
+                    </MenuItem>
+                  </>
+                )}
                 <MenuItem icon={<Copy size={14} />} onClick={() => { close(); void copyNoteLink(); }}>{t('复制链接')}</MenuItem>
                 <MenuItem icon={<FileText size={14} />} onClick={() => { close(); void duplicateNote(note.id).then((copy) => { if (copy) navigate(`/app/note/${copy.id}`); }); }}>{t('创建副本')}</MenuItem>
-                <MenuItem icon={<FolderIcon />} onClick={() => { close(); setMoveTarget(note.folderId); setShowMove(true); }}>{t('移动到')}</MenuItem>
+                {!readOnly && (
+                  <>
+                    <MenuItem icon={<FolderIcon />} onClick={() => { close(); setMoveTarget(note.folderId); setShowMove(true); }}>{t('移动到')}</MenuItem>
+                  </>
+                )}
                 <MenuItem icon={<History size={14} />} onClick={() => { close(); setContextTab('history'); }}>{t('版本历史')}</MenuItem>
-                {instance?.aiEnabled && !isVaultNote && (
+                {!readOnly && instance?.aiEnabled && !isVaultNote && (
                   <MenuItem icon={<Sparkles size={14} />} onClick={() => { close(); setShowSummary(true); }}>{t('生成摘要')}</MenuItem>
                 )}
-                <MenuItem icon={<Mic size={14} />} onClick={() => { close(); startVoice(); }}>{voiceActive ? t('正在聆听…') : t('语音输入')}</MenuItem>
+                {!readOnly && (
+                  <MenuItem icon={<Mic size={14} />} onClick={() => { close(); startVoice(); }}>{voiceActive ? t('正在聆听…') : t('语音输入')}</MenuItem>
+                )}
                 {!isMobile && (
                   <MenuItem icon={focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />} onClick={() => { close(); setFocusMode(!focusMode); }}>{focusMode ? t('退出聚焦') : t('聚焦模式')}</MenuItem>
                 )}
@@ -949,9 +965,13 @@ export function EditorPane({
                     <MenuItem icon={<Link2 size={14} />} onClick={() => { close(); setShowWiki(true); }}>{t('双向链接')}</MenuItem>
                   </>
                 )}
-                <MenuItem icon={<span className="mono" style={{ fontSize: 13 }}>{mode === 'rich' ? 'M↓' : 'Aa'}</span>} onClick={() => { close(); void toggleMode(); }}>{mode === 'rich' ? t('Markdown 模式') : t('富文本模式')}</MenuItem>
-                <div className="menu-separator" />
-                <MenuItem danger icon={<Trash2 size={14} />} onClick={() => { close(); setDeleteOpen(true); }}>{t('删除')}</MenuItem>
+                {!readOnly && (
+                  <>
+                    <MenuItem icon={<span className="mono" style={{ fontSize: 13 }}>{mode === 'rich' ? 'M↓' : 'Aa'}</span>} onClick={() => { close(); void toggleMode(); }}>{mode === 'rich' ? t('Markdown 模式') : t('富文本模式')}</MenuItem>
+                    <div className="menu-separator" />
+                    <MenuItem danger icon={<Trash2 size={14} />} onClick={() => { close(); setDeleteOpen(true); }}>{t('删除')}</MenuItem>
+                  </>
+                )}
               </>
             )}
           </Dropdown>
@@ -1307,9 +1327,10 @@ export function EditorPane({
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
         onConfirm={async () => {
-          await trashNote(note.id);
-          setDeleteOpen(false);
-          navigate('/app');
+          if (await trashNote(note.id)) {
+            setDeleteOpen(false);
+            navigate('/app');
+          }
         }}
         title={t('确定要删除这篇笔记吗？')}
         description={t('删除后可在回收站中恢复。')}

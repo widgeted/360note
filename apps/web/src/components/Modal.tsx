@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '../lib/utils';
@@ -31,6 +31,8 @@ export function Modal({
   // parent render (which used to steal focus after the first typed character).
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onCloseOverlayRef = useRef(closeOnOverlay);
+  onCloseOverlayRef.current = closeOnOverlay;
 
   useEffect(() => {
     if (!open) return;
@@ -48,7 +50,10 @@ export function Modal({
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onCloseRef.current();
+        // Sensitive flows pass closeOnOverlay={false} and must not be dismissed
+        // accidentally with Esc either.
+        const closeOnOverlayNow = onCloseOverlayRef.current;
+        if (closeOnOverlayNow) onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab' || !panelRef.current) return;
@@ -122,7 +127,7 @@ export function ConfirmDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   title: string;
   description?: string;
   confirmLabel?: string;
@@ -131,26 +136,43 @@ export function ConfirmDialog({
   children?: ReactNode;
 }) {
   const t = useT();
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    if (!open) setPending(false);
+  }, [open]);
+  const busy = loading || pending;
+  async function confirm() {
+    if (busy) return;
+    setPending(true);
+    try {
+      await onConfirm();
+    } catch (error) {
+      // Keep the dialog open so the user can retry; callers surface the error.
+      console.error(error);
+    } finally {
+      setPending(false);
+    }
+  }
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose(); }}
       title={title}
       description={description}
       size="sm"
-      closeOnOverlay={!loading}
+      closeOnOverlay={!busy}
       footer={
         <>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={loading}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={busy}>
             {t('取消')}
           </button>
           <button
             type="button"
             className={cn('btn btn-sm', danger ? 'btn-danger' : 'btn-primary')}
-            onClick={onConfirm}
-            disabled={loading}
+            onClick={() => void confirm()}
+            disabled={busy}
           >
-            {loading && <span className="spinner" />}
+            {busy && <span className="spinner" />}
             {t(confirmLabel)}
           </button>
         </>

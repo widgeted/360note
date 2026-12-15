@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { many, one, transaction } from '../db.js';
+import { many, one, transaction, type Queryable } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { errors } from '../lib/errors.js';
 import { parse } from '../lib/validate.js';
@@ -8,18 +8,19 @@ import { requireWorkspace } from '../services/workspaces.js';
 import { deleteAttachment } from '../lib/storage.js';
 import { cleanupNotesMedia } from '../services/media.js';
 
-async function assertNoCycle(folderId: string, parentId: string, workspaceId: string): Promise<void> {
+async function assertNoCycle(client: Queryable, folderId: string, parentId: string, workspaceId: string): Promise<void> {
   if (folderId === parentId) throw errors.badRequest('文件夹不能移动到自身');
   let current: string | null = parentId;
   const seen = new Set<string>();
   while (current && !seen.has(current)) {
     seen.add(current);
     if (current === folderId) throw errors.badRequest('文件夹不能移动到自己的子文件夹');
-    const row: { parent_id: string | null } | null = await one(
+    const result: { rows: Array<{ parent_id: string | null }> } = await client.query(
       'SELECT parent_id FROM folders WHERE id = $1 AND workspace_id = $2',
       [current, workspaceId],
     );
-    current = row?.parent_id ?? null;
+    const row = result.rows[0] ?? null;
+    current = row ? row.parent_id : null;
   }
 }
 
@@ -147,45 +148,53 @@ export default async function folderRoutes(app: FastifyInstance) {
       }),
       request.body,
     );
-    if (body.parentId !== undefined && body.parentId) {
-      await assertNoCycle(id, body.parentId, folder.workspace_id);
-      const parent = await one('SELECT id FROM folders WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL', [
-        body.parentId,
-        folder.workspace_id,
-      ]);
-      if (!parent) throw errors.badRequest('父文件夹不存在');
-    }
-    const row = await one<{
-      id: string;
-      workspace_id: string;
-      parent_id: string | null;
-      name: string;
-      color: string | null;
-      icon: string | null;
-      position: number;
-      created_at: Date;
-      updated_at: Date;
-    }>(
-      `UPDATE folders SET
-         name = COALESCE($2, name),
-         parent_id = CASE WHEN $3 THEN $4 ELSE parent_id END,
-         color = CASE WHEN $5 THEN $6 ELSE color END,
-         icon = CASE WHEN $7 THEN $8 ELSE icon END,
-         position = COALESCE($9, position),
-         updated_at = now()
-       WHERE id = $1 RETURNING *`,
-      [
-        id,
-        body.name ?? null,
-        body.parentId !== undefined,
-        body.parentId ?? null,
-        body.color !== undefined,
-        body.color ?? null,
-        body.icon !== undefined,
-        body.icon ?? null,
-        body.position ?? null,
-      ],
-    );
+    const row = await transaction(async (client) => {
+      // Serialize folder moves per workspace and check the cycle under the same
+      // transaction/lock, otherwise two concurrent moves can form A<->B.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`folders:${folder.workspace_id}`]);
+      const locked = await client.query<{ id: string }>('SELECT id FROM folders WHERE id = $1 FOR UPDATE', [id]);
+      if (!locked.rowCount) throw errors.notFound('文件夹不存在');
+      if (body.parentId !== undefined && body.parentId) {
+        await assertNoCycle(client, id, body.parentId, folder.workspace_id);
+        const parent = await client.query('SELECT id FROM folders WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL', [
+          body.parentId,
+          folder.workspace_id,
+        ]);
+        if (!parent.rowCount) throw errors.badRequest('父文件夹不存在');
+      }
+      const updated = await client.query<{
+        id: string;
+        workspace_id: string;
+        parent_id: string | null;
+        name: string;
+        color: string | null;
+        icon: string | null;
+        position: number;
+        created_at: Date;
+        updated_at: Date;
+      }>(
+        `UPDATE folders SET
+           name = COALESCE($2, name),
+           parent_id = CASE WHEN $3 THEN $4 ELSE parent_id END,
+           color = CASE WHEN $5 THEN $6 ELSE color END,
+           icon = CASE WHEN $7 THEN $8 ELSE icon END,
+           position = COALESCE($9, position),
+           updated_at = now()
+         WHERE id = $1 RETURNING *`,
+        [
+          id,
+          body.name ?? null,
+          body.parentId !== undefined,
+          body.parentId ?? null,
+          body.color !== undefined,
+          body.color ?? null,
+          body.icon !== undefined,
+          body.icon ?? null,
+          body.position ?? null,
+        ],
+      );
+      return updated.rows[0];
+    });
     return {
       folder: {
         id: row!.id,
@@ -247,7 +256,7 @@ export default async function folderRoutes(app: FastifyInstance) {
       await client.query(
         `WITH RECURSIVE ancestors AS (
            SELECT id, parent_id FROM folders WHERE id = $1 AND workspace_id = $2
-           UNION ALL
+           UNION
            SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
            WHERE f.workspace_id = $2
          )

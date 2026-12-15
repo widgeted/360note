@@ -39,7 +39,7 @@ export function ContextPanel() {
   const t = useT();
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const requestedComment = searchParams.get('comment');
   const requestedVersion = searchParams.get('version');
   const previewLatest = searchParams.get('preview') === 'latest';
@@ -70,6 +70,7 @@ export function ContextPanel() {
   const [addTagLoading, setAddTagLoading] = useState(false);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const [confirmAttachment, setConfirmAttachment] = useState<string | null>(null);
+  const [highlightComment, setHighlightComment] = useState<string | null>(null);
 
   const folderPath = useMemo(() => {
     if (!note) return [];
@@ -92,6 +93,18 @@ export function ContextPanel() {
     if (vault && (tab === 'backlinks' || tab === 'comments')) setTab('info');
   }, [vault, tab, setTab]);
 
+  function clearSearchParams(names: string[]) {
+    const next = new URLSearchParams(searchParams);
+    let changed = false;
+    for (const name of names) {
+      if (next.has(name)) {
+        next.delete(name);
+        changed = true;
+      }
+    }
+    if (changed) setSearchParams(next, { replace: true });
+  }
+
   useEffect(() => {
     if (!note) return;
     if (tab === 'backlinks') {
@@ -100,14 +113,7 @@ export function ContextPanel() {
     if (tab === 'comments') {
       setCommentLoading(true);
       api.get<{ comments: Comment[] }>(`/api/notes/${note!.id}/comments`)
-        .then((response) => {
-          setComments(response.comments);
-          if (requestedComment) {
-            window.setTimeout(() => {
-              document.getElementById(`comment-${requestedComment}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            }, 60);
-          }
-        })
+        .then((response) => setComments(response.comments))
         .catch(() => setComments([]))
         .finally(() => setCommentLoading(false));
     }
@@ -116,7 +122,29 @@ export function ContextPanel() {
       setVersionDetail(null);
       api.get<{ currentVersion: number; versions: NoteVersion[] }>(`/api/notes/${note!.id}/versions`).then(setVersions).catch(() => setVersions(null)).finally(() => setVersionLoading(false));
     }
-  }, [tab, note?.id, note?.version, requestedComment]);
+  }, [tab, note?.id, note?.version]);
+
+  useEffect(() => {
+    if (requestedComment && tab === 'comments') setHighlightComment(requestedComment);
+  }, [requestedComment, tab, note?.id]);
+
+  useEffect(() => {
+    if (tab !== 'comments' || commentLoading || !highlightComment) return;
+    if (!comments.some((comment) => comment.id === highlightComment)) {
+      clearSearchParams(['comment']);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      document.getElementById(`comment-${highlightComment}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 60);
+    clearSearchParams(['comment']);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, commentLoading, comments, highlightComment]);
+
+  useEffect(() => {
+    setHighlightComment(null);
+  }, [note?.id]);
 
   useEffect(() => {
     if (tab !== 'history' || !versions) return;
@@ -125,11 +153,18 @@ export function ContextPanel() {
       : previewLatest
         ? versions.versions[0]
         : undefined;
-    if (target && versionDetail?.id !== target.id) void loadVersion(target);
+    if (target && versionDetail?.id !== target.id) {
+      void loadVersion(target);
+      clearSearchParams(['version', 'preview']);
+    } else if (!target && (requestedVersion || previewLatest)) {
+      clearSearchParams(['version', 'preview']);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, versions, requestedVersion, previewLatest, versionDetail?.id]);
 
   if (!note) return null;
 
+  const editable = Boolean(note.canEdit) && !note.trashedAt;
   const visibleAttachments = note.attachments.filter((attachment) =>
     note.contentMd.includes(`/api/attachments/${attachment.id}/content`),
   );
@@ -271,9 +306,9 @@ export function ContextPanel() {
   return (
     <aside className={cn('context-panel', open && 'is-open')} aria-hidden={!open}>
       <div className="context-head">
-        <div className="context-tabs">
+        <div className="context-tabs" role="tablist">
           {(vault ? (['info', 'history'] as const) : (['info', 'backlinks', 'comments', 'history'] as const)).map((entry) => (
-            <button key={entry} type="button" className={cn('context-tab', tab === entry && 'active')} onClick={() => setTab(entry)}>
+            <button key={entry} type="button" role="tab" aria-selected={tab === entry} className={cn('context-tab', tab === entry && 'active')} onClick={() => setTab(entry)}>
               {entry === 'info' ? t('信息') : entry === 'backlinks' ? t('反向链接') : entry === 'comments' ? t('评论') : t('历史')}
               {entry === 'comments' && comments.length > 0 && <span style={{ marginLeft: 3, fontSize: 13, color: 'var(--text-tertiary)' }}>{comments.length}</span>}
             </button>
@@ -295,12 +330,14 @@ export function ContextPanel() {
                   <span className="tag-token" key={tag.id}>
                     <span className="tag-hash">#</span>
                     <span className="tag-token-name">{tag.name}</span>
-                    <button type="button" onClick={() => void removeTag(tag.id)} aria-label={t('移除')}>
-                      <X size={11} />
-                    </button>
+                    {editable && (
+                      <button type="button" onClick={() => void removeTag(tag.id)} aria-label={t('移除')}>
+                        <X size={11} />
+                      </button>
+                    )}
                   </span>
                 ))}
-                {tagOpen ? (
+                {!editable ? null : tagOpen ? (
                   <span className="tag-token tag-token-edit">
                     <span className="tag-hash">#</span>
                     <input
@@ -398,16 +435,18 @@ export function ContextPanel() {
                     <a className="icon-btn icon-btn-sm" href={`/api/attachments/${attachment.id}/content`} download={attachment.filename} aria-label={t('下载')}>
                       <Download size={13} />
                     </a>
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn-sm"
-                      onClick={() => void removeAttachment(attachment.id)}
-                      title={confirmAttachment === attachment.id ? t('再次点击确认') : t('删除附件')}
-                      aria-label={t('删除附件')}
-                      style={confirmAttachment === attachment.id ? { background: 'var(--red-soft)', color: 'var(--red)' } : undefined}
-                    >
-                      {confirmAttachment === attachment.id ? <Check size={13} /> : <Trash2 size={13} />}
-                    </button>
+                    {editable && (
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn-sm"
+                        onClick={() => void removeAttachment(attachment.id)}
+                        title={confirmAttachment === attachment.id ? t('再次点击确认') : t('删除附件')}
+                        aria-label={t('删除附件')}
+                        style={confirmAttachment === attachment.id ? { background: 'var(--red-soft)', color: 'var(--red)' } : undefined}
+                      >
+                        {confirmAttachment === attachment.id ? <Check size={13} /> : <Trash2 size={13} />}
+                      </button>
+                    )}
                   </div>
                 ))
               )}
@@ -448,7 +487,7 @@ export function ContextPanel() {
               <div className="comment-list">
                 {comments.map((comment) => (
                   <div
-                    className={cn('comment-item', requestedComment === comment.id && 'is-target')}
+                    className={cn('comment-item', highlightComment === comment.id && 'is-target')}
                     id={`comment-${comment.id}`}
                     key={comment.id}
                   >
@@ -460,9 +499,11 @@ export function ContextPanel() {
                         {comment.isGuest && <span className="badge">{t('访客')}</span>}
                         {comment.resolved && <span className="badge badge-green"><Check size={9} /> {t('已解决')}</span>}
                         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 2 }}>
-                          <button type="button" className="footbar-button" onClick={() => void resolveComment(comment)}>
-                            {comment.resolved ? t('重新打开') : t('解决')}
-                          </button>
+                          {comment.authorId === user?.id && !note.trashedAt && (
+                            <button type="button" className="footbar-button" onClick={() => void resolveComment(comment)}>
+                              {comment.resolved ? t('重新打开') : t('解决')}
+                            </button>
+                          )}
                           {(comment.authorId === user?.id || (comment.isGuest && note?.createdBy === user?.id)) && (
                             <button
                               type="button"
@@ -482,14 +523,16 @@ export function ContextPanel() {
                 ))}
               </div>
             )}
-            <div className="comment-compose">
-              <textarea value={commentBody} onChange={(event) => setCommentBody(event.target.value)} placeholder={t('写下评论…')} maxLength={5000} />
-              <div className="comment-compose-bottom">
-                <button type="button" className="btn btn-primary btn-sm" onClick={postComment} disabled={posting || !commentBody.trim()}>
-                  {posting ? <span className="spinner" /> : <Send size={12} />} {t('发送')}
-                </button>
+            {!note.trashedAt && (
+              <div className="comment-compose">
+                <textarea value={commentBody} onChange={(event) => setCommentBody(event.target.value)} placeholder={t('写下评论…')} maxLength={5000} />
+                <div className="comment-compose-bottom">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={postComment} disabled={posting || !commentBody.trim()}>
+                    {posting ? <span className="spinner" /> : <Send size={12} />} {t('发送')}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 
@@ -497,7 +540,7 @@ export function ContextPanel() {
           <div className="context-section">
             <div className="context-section-title">
               <span>{t('版本历史')}</span>
-              <button type="button" className="context-add-tag" onClick={createVersion}>{t('保存版本')}</button>
+              {editable && <button type="button" className="context-add-tag" onClick={createVersion}>{t('保存版本')}</button>}
             </div>
             {versionLoading ? (
               <div className="loading-row"><span className="spinner" /> {t('加载中…')}</div>
@@ -539,12 +582,16 @@ export function ContextPanel() {
                           ) : (
                             <>
                               <div className="version-preview prose" dangerouslySetInnerHTML={{ __html: renderMarkdown(versionDetail.contentMd).html }} />
-                              <div className="version-collapse-actions">
-                                <button type="button" className={cn('btn btn-sm', confirmRestore === versionDetail.id ? 'btn-danger' : 'btn-secondary')} onClick={() => void doRestore(versionDetail)}>
-                                  <RotateCcw size={12} /> {confirmRestore === versionDetail.id ? t('再次点击确认恢复') : t('恢复此版本')}
-                                </button>
-                              </div>
-                              <p className="setting-note">{t('恢复会创建一个新版本，当前内容不会被静默覆盖。')}</p>
+                              {editable && (
+                                <>
+                                  <div className="version-collapse-actions">
+                                    <button type="button" className={cn('btn btn-sm', confirmRestore === versionDetail.id ? 'btn-danger' : 'btn-secondary')} onClick={() => void doRestore(versionDetail)}>
+                                      <RotateCcw size={12} /> {confirmRestore === versionDetail.id ? t('再次点击确认恢复') : t('恢复此版本')}
+                                    </button>
+                                  </div>
+                                  <p className="setting-note">{t('恢复会创建一个新版本，当前内容不会被静默覆盖。')}</p>
+                                </>
+                              )}
                             </>
                           )}
                         </div>

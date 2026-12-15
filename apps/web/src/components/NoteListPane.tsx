@@ -147,9 +147,10 @@ export function NoteListPane({ onOpenAsReference, referenceNoteId, splitActive }
 
   async function restoreSelected() {
     if (!selectedIds.size) return;
-    await batchAction('restore', [...selectedIds]);
-    setSelectedIds(new Set());
-    setSelectionMode(false);
+    if (await batchAction('restore', [...selectedIds])) {
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+    }
   }
 
   function clearSearch() {
@@ -280,7 +281,7 @@ export function NoteListPane({ onOpenAsReference, referenceNoteId, splitActive }
               <RotateCcw size={12} /> {t('恢复所选')}
             </button>
           ) : (
-            <button type="button" className="btn btn-secondary btn-sm" disabled={!selectedIds.size} onClick={() => void batchAction('trash', [...selectedIds]).then(() => { setSelectedIds(new Set()); setSelectionMode(false); })}>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={!selectedIds.size} onClick={() => void batchAction('trash', [...selectedIds]).then((ok) => { if (ok) { setSelectedIds(new Set()); setSelectionMode(false); } })}>
               <Trash2 size={12} /> {t('删除所选')}
             </button>
           )}
@@ -418,9 +419,10 @@ export function NoteListPane({ onOpenAsReference, referenceNoteId, splitActive }
         open={confirmEmpty}
         onClose={() => setConfirmEmpty(false)}
         onConfirm={async () => {
-          await emptyTrash();
-          setConfirmEmpty(false);
-          toast('success', t('回收站已清空'));
+          if (await emptyTrash()) {
+            setConfirmEmpty(false);
+            toast('success', t('回收站已清空'));
+          }
         }}
         title={t('确定清空回收站吗？')}
         description={t('回收站中的所有笔记将被永久删除。')}
@@ -432,10 +434,11 @@ export function NoteListPane({ onOpenAsReference, referenceNoteId, splitActive }
         open={batchDeleteOpen}
         onClose={() => setBatchDeleteOpen(false)}
         onConfirm={async () => {
-          await batchAction('delete', [...selectedIds]);
-          setSelectedIds(new Set());
-          setSelectionMode(false);
-          setBatchDeleteOpen(false);
+          if (await batchAction('delete', [...selectedIds])) {
+            setSelectedIds(new Set());
+            setSelectionMode(false);
+            setBatchDeleteOpen(false);
+          }
         }}
         title={t('永久删除所选笔记？')}
         description={t('此操作无法撤销，附件也会被删除。')}
@@ -450,8 +453,7 @@ export function NoteListPane({ onOpenAsReference, referenceNoteId, splitActive }
         onClose={() => setDeleteTarget(null)}
         onConfirm={async () => {
           if (!deleteTarget) return;
-          await deletePermanently(deleteTarget.id);
-          setDeleteTarget(null);
+          if (await deletePermanently(deleteTarget.id)) setDeleteTarget(null);
         }}
         title={t('确定要永久删除吗？')}
         description={t('此操作无法撤销，附件也会被删除。')}

@@ -30,7 +30,7 @@ import type { Folder, Tag } from '@360note/shared';
 import { useAppStore, type NoteFilter } from '../stores/app';
 import { useAuthStore } from '../stores/auth';
 import { getLocale, useT } from '../lib/i18n';
-import { getStoredTheme, storeTheme } from '../lib/theme';
+import { getStoredTheme, resolveTheme, storeTheme } from '../lib/theme';
 import { cn } from '../lib/utils';
 import { useIsMobile } from '../lib/useMediaQuery';
 import { useVaultStore } from '../stores/vault';
@@ -143,6 +143,7 @@ export function Sidebar() {
   const [editingTag, setEditingTag] = useState<{ id?: string; name: string } | null>(null);
   const [deleteNode, setDeleteNode] = useState<{ kind: 'folder' | 'tag'; id: string; name: string } | null>(null);
   const [clearDataOpen, setClearDataOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const currentWorkspace = workspaces.find((workspace) => workspace.id === workspaceId);
@@ -649,10 +650,10 @@ export function Sidebar() {
               {(close) => (
                 <>
                 <MenuItem
-                  icon={getStoredTheme() === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+                  icon={resolveTheme(getStoredTheme()) === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
                   onClick={async () => {
                     close();
-                    const next = getStoredTheme() === 'dark' ? 'light' : 'dark';
+                    const next = resolveTheme(getStoredTheme()) === 'dark' ? 'light' : 'dark';
                     storeTheme(next);
                     try {
                       const response = await api.patch<{ user: typeof user }>('/api/me/prefs', { theme: next });
@@ -684,6 +685,11 @@ export function Sidebar() {
                   icon={<LogOut size={14} />}
                   onClick={async () => {
                     close();
+                    const { pendingCount, failedOutboxCount } = useAppStore.getState();
+                    if (pendingCount > 0 || failedOutboxCount > 0) {
+                      setLogoutConfirmOpen(true);
+                      return;
+                    }
                     await logout();
                     navigate('/login');
                   }}
@@ -728,6 +734,22 @@ export function Sidebar() {
       >
         <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{deleteNode?.name}</p>
       </Modal>
+
+      <ConfirmDialog
+        open={logoutConfirmOpen}
+        onClose={() => setLogoutConfirmOpen(false)}
+        onConfirm={async () => {
+          await logout();
+          setLogoutConfirmOpen(false);
+          navigate('/login');
+        }}
+        title={t('有尚未同步的更改')}
+        description={t('本机还有 {n} 项更改尚未同步到服务器。现在退出后，这些更改会保留在本机，下次在此浏览器登录后继续同步。', {
+          n: useAppStore.getState().pendingCount + useAppStore.getState().failedOutboxCount,
+        })}
+        confirmLabel={t('仍要退出')}
+        danger
+      />
 
       <ConfirmDialog
         open={clearDataOpen}

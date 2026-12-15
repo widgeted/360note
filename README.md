@@ -7,7 +7,7 @@
 - 中文版：<https://360biji.com>
 - English: <https://360note.com>
 - 仓库：<https://github.com/widgeted/360note>
-- 版本：0.3.5
+- 版本：0.4.1
 
 两个域名共用同一套账户、笔记、附件与团队空间；域名只决定界面与邮件语言。
 
@@ -19,12 +19,13 @@
 - **缤纷云媒体增强**：附件可独立使用缤纷云 S4；公开分享图片可输出 AVIF/WebP/JPEG、控制质量与宽度，并分析场景生成标签。
 - **整理**：文件夹、标签、收藏/置顶、全文搜索（标题/正文/标签/附件名/OCR）、双向链接。
 - **多端**：桌面三栏、移动单屏、可安装 PWA；快速捕获、网页剪藏、模板、快捷键。
-- **分享与协作**：只读、评论、可编辑分享链接，支持密码与有效期；团队空间提供 owner / admin / editor / viewer 角色、邀请、审计与所有权转移。
+- **分享与协作**：只读、评论、可编辑分享链接，支持密码与有效期；分享页支持服务端渲染（无 JS 可读）以及 `?format=markdown` / `?format=json` 输出；团队空间提供 owner / admin / editor / viewer 角色、邀请、审计与所有权转移。
 - **加密空间**：独立密码派生密钥；单所有者，内容不可分享/评论/双链/导出/备份，15 分钟无操作自动锁定，刷新或切换空间需重新输入密码；创建时生成一次性恢复密钥。
 - **实例站点代码**：实例管理 → 站点，仅在公开营销页注入搜索引擎验证/统计代码；登录、注册、应用和分享页不执行第三方脚本。
 - **安全**：TLS、scrypt、2FA、登录设备、恢复密钥、审计；附件与备份 AES-256-GCM 加密。当前**不提供 E2EE**，服务器可读正文以支持搜索、分享与备份。
 - **数据可携带**：单篇 Markdown/HTML/PDF；全库 Markdown + 附件/HTML/JSON；导入 Markdown/HTML/Evernote/Notion/CSV/JSON。
 - **备份**：自动/手动/恢复前备份、下载/上传、恢复预览、合并/替换与时间点恢复、可选 S3 兼容异地备份。
+- **AI 接入**：`POST /api/mcp`（MCP 无状态 JSON-RPC，13 个工具）、`packages/cli`（`@360note/cli`）、`skills/360note` 与 `/llms.txt`，使用设置页生成的 API 令牌。
 - **邮件**：注册验证码、找回密码验证码、密码/邮箱变更通知、团队邀请。**不发送营销邮件。**
 
 ---
@@ -139,6 +140,9 @@ npm test
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本历史 |
 | [`docs/COREIX_PLAN.md`](docs/COREIX_PLAN.md) | 缤纷云 CoreIX 功能规划与验收 |
 | [`docs/SEO.md`](docs/SEO.md) | 搜索引擎提交与索引记录 |
+| [`docs/AI_INTEGRATION.md`](docs/AI_INTEGRATION.md) | MCP / CLI / Skills 接入与分享 API 说明 |
+| [`docs/ADMIN.md`](docs/ADMIN.md) | 实例管理员操作与信任边界 |
+| [`docs/DEMO.md`](docs/DEMO.md) | 演示账户与演示空间 |
 | [`docs/decisions/`](docs/decisions/) | ADR 决策记录 |
 
 ---
@@ -157,7 +161,7 @@ npm test
 ## 安全与隐私
 
 - 只发送账户必需的邮件，不发送营销邮件；不把笔记用于训练 AI。Cloudflare 边缘可能注入无 Cookie 的汇总访问统计，不读取笔记正文。
-- 公开分享链接可能被搜索引擎索引；分享前请确认内容。
+- 公开分享页默认带 `noindex`，不会进入搜索引擎索引；但任何拿到链接的人都能访问，分享前请确认内容不含隐私或密钥。
 - 报告安全问题：请阅读 [`SECURITY.md`](SECURITY.md)，不要在公开 issue 中粘贴敏感数据。
 - 此网站与“奇虎360”及其相关公司、组织、产品、品牌和商标无关。
 

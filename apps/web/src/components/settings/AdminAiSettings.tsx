@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/auth';
 import { useT } from '../../lib/i18n';
 import { toast } from '../../stores/toast';
+import { LoadFailure } from '../LoadFailure';
 
 interface AdminSettings {
   ai: { enabled: boolean; baseUrl: string; model: string; providerLabel: string; hasApiKey: boolean };
@@ -21,16 +22,27 @@ export function AdminAiSettings() {
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const response = await api.get<AdminSettings>('/api/admin/settings');
+      setSettings(response);
+      setEnabled(response.ai.enabled);
+      setBaseUrl(response.ai.baseUrl);
+      setModel(response.ai.model);
+    } catch (error) {
+      setLoadError((error as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   useEffect(() => {
-    api
-      .get<AdminSettings>('/api/admin/settings')
-      .then((response) => {
-        setSettings(response);
-        setEnabled(response.ai.enabled);
-        setBaseUrl(response.ai.baseUrl);
-        setModel(response.ai.model);
-      })
-      .catch(() => {});
+    void load();
   }, []);
 
   async function save() {
@@ -64,6 +76,11 @@ export function AdminAiSettings() {
         <span className="settings-section-title"><Bot size={13} style={{ display: 'inline', marginRight: 5 }} />{t('AI 服务')}</span>
         <span className="settings-section-desc">{t('仅实例管理员可见')}</span>
       </div>
+      {loading ? (
+        <div className="loading-row"><span className="spinner" /> {t('加载中…')}</div>
+      ) : loadError ? (
+        <LoadFailure message={loadError} onRetry={() => void load()} />
+      ) : (
       <div className="setting-card">
         <div className="setting-row setting-row-heading">
           <div className="setting-row-main">
@@ -71,7 +88,7 @@ export function AdminAiSettings() {
             <div className="setting-row-desc">{t('开启后，用户仍然需要在单篇笔记中主动点击。')}</div>
           </div>
           <div className="setting-row-control">
-            <button type="button" className={`switch ${enabled ? 'on' : ''}`} onClick={() => setEnabled((value) => !value)} aria-label={t('启用 AI 摘要')} />
+            <button type="button" role="switch" aria-checked={enabled} className={`switch ${enabled ? 'on' : ''}`} onClick={() => setEnabled((value) => !value)} aria-label={t('启用 AI 摘要')} />
           </div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -99,7 +116,8 @@ export function AdminAiSettings() {
           </button>
         </div>
       </div>
-      <p className="setting-note" style={{ marginTop: 8 }}>{t('AI 摘要必须由用户主动触发；实例管理员不能读取用户笔记正文。')}</p>
+      )}
+      <p className="setting-note" style={{ marginTop: 8 }}>{t('AI 摘要必须由用户主动触发。常规界面没有查看用户笔记正文的入口；受审计的运维操作（如配置 AI 服务地址或下载整站备份）可以接触内容，请谨慎授予管理员权限。')}</p>
     </section>
   );
 }

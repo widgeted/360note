@@ -7,6 +7,7 @@ import { one, query, transaction } from '../db.js';
 import { clientIp, clearSessionCookie, ensureDeviceId, requireAuth, sessionCookieName, setSessionCookie, userAgent } from '../auth.js';
 import { encryptString, decryptString, generateRecoveryKey, hashRecoveryKey, randomToken, safeEqual, sha256, signToken, verifyToken } from '../lib/crypto.js';
 import { errors } from '../lib/errors.js';
+import { clearExpiredLock, clearPasswordFailures, isAccountLocked, recordPasswordFailure, verifyCurrentPassword } from '../lib/account-lock.js';
 import { hashPassword, passwordIssues, verifyPassword } from '../lib/passwords.js';
 import { generateBackupCodes, generateTotpSecret, otpauthUrl, verifyTotp } from '../lib/totp.js';
 import { emailSchema, parse, passwordSchema } from '../lib/validate.js';
@@ -312,23 +313,15 @@ export default async function authRoutes(app: FastifyInstance) {
       Boolean(user && passwordOk),
     ]).catch(() => {});
 
-    if (!user || !passwordOk) {
-      if (user) {
-        // Atomic increment: concurrent failed attempts must not undercount and
-        // bypass the 10-attempt lockout.
-        await one(
-          `UPDATE users
-           SET failed_logins = failed_logins + 1,
-               locked_until = CASE WHEN failed_logins + 1 >= 10 THEN now() + interval '15 minutes' ELSE locked_until END
-           WHERE id = $1 RETURNING id`,
-          [user.id],
-        );
-      }
-      throw errors.unauthorized('邮箱或密码不正确');
-    }
-
-    if (user.locked_until && user.locked_until > new Date()) {
+    if (user && isAccountLocked(user)) {
+      // An active lock is never extended by further attempts.
       throw errors.tooMany('登录尝试过多，请稍后再试');
+    }
+    if (user) await clearExpiredLock(user);
+
+    if (!user || !passwordOk) {
+      if (user) await recordPasswordFailure(user.id);
+      throw errors.unauthorized('邮箱或密码不正确');
     }
 
     if (user.disabled_at) {
@@ -341,7 +334,8 @@ export default async function authRoutes(app: FastifyInstance) {
       return reply.send({ twoFactorRequired: true, challengeToken });
     }
 
-    await one('UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1 RETURNING id', [user.id]);
+    await clearPasswordFailures(user.id);
+    await one('UPDATE users SET last_login_at = now() WHERE id = $1 RETURNING id', [user.id]);
     const deviceId = ensureDeviceId(request, reply);
     const newDevice = await isNewSignInDevice(user.id, deviceId, ip, userAgent(request));
     const session = await createSession(user.id, request, deviceId);
@@ -370,6 +364,8 @@ export default async function authRoutes(app: FastifyInstance) {
     if (!challenge || challenge.typ !== '2fa') throw errors.unauthorized('验证已过期，请重新登录');
     const user = await one<DbUser>('SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NULL', [challenge.uid]);
     if (!user || user.disabled_at || !user.totp_enabled || !user.totp_secret_enc) throw errors.unauthorized();
+    if (isAccountLocked(user)) throw errors.tooMany('登录尝试过多，请稍后再试');
+    await clearExpiredLock(user);
     const secret = decryptString(user.totp_secret_enc, `totp:${user.id}`);
     let valid = false;
     let usedBackup = false;
@@ -381,8 +377,12 @@ export default async function authRoutes(app: FastifyInstance) {
       valid = await consumeBackupCode(user.id, normalized);
       usedBackup = valid;
     }
-    if (!valid) throw errors.unauthorized('验证码不正确或已使用');
-    await one('UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1 RETURNING id', [user.id]);
+    if (!valid) {
+      await recordPasswordFailure(user.id);
+      throw errors.unauthorized('验证码不正确或已使用');
+    }
+    await clearPasswordFailures(user.id);
+    await one('UPDATE users SET last_login_at = now() WHERE id = $1 RETURNING id', [user.id]);
     const ip = clientIp(request);
     const deviceId = ensureDeviceId(request, reply);
     const newDevice = await isNewSignInDevice(user.id, deviceId, ip, userAgent(request));
@@ -444,9 +444,7 @@ export default async function authRoutes(app: FastifyInstance) {
       }),
       request.body,
     );
-    if (!(await verifyPassword(body.password, auth.user.password_hash))) {
-      throw errors.badRequest('密码不正确');
-    }
+    await verifyCurrentPassword(auth.user, body.password);
     if (body.email.toLowerCase() === auth.user.email.toLowerCase()) {
       throw errors.badRequest('新邮箱与当前邮箱相同');
     }
@@ -542,8 +540,7 @@ export default async function authRoutes(app: FastifyInstance) {
       z.object({ currentPassword: z.string().min(1), newPassword: passwordSchema }),
       request.body,
     );
-    const ok = await verifyPassword(body.currentPassword, auth.user.password_hash);
-    if (!ok) throw errors.badRequest('当前密码不正确');
+    await verifyCurrentPassword(auth.user, body.currentPassword, '当前密码不正确');
     const issues = passwordIssues(body.newPassword, auth.user.email);
     if (issues.length) throw errors.badRequest(issues[0]);
     const hash = await hashPassword(body.newPassword);
@@ -601,8 +598,7 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/api/auth/recovery-key/rotate', async (request) => {
     const auth = requireAuth(request);
     const body = parse(z.object({ password: z.string().min(1) }), request.body);
-    const ok = await verifyPassword(body.password, auth.user.password_hash);
-    if (!ok) throw errors.badRequest('密码不正确');
+    await verifyCurrentPassword(auth.user, body.password);
     const key = generateRecoveryKey();
     await one('UPDATE users SET recovery_key_hash = $2, updated_at = now() WHERE id = $1 RETURNING id', [
       auth.user.id,
@@ -616,7 +612,7 @@ export default async function authRoutes(app: FastifyInstance) {
     const auth = requireAuth(request);
     if (auth.user.totp_enabled) throw errors.badRequest('两步验证已开启');
     const body = parse(z.object({ password: z.string().min(1).max(200) }), request.body);
-    if (!(await verifyPassword(body.password, auth.user.password_hash))) throw errors.badRequest('密码不正确');
+    await verifyCurrentPassword(auth.user, body.password);
     const secret = generateTotpSecret();
     await one('UPDATE users SET totp_secret_enc = $2 WHERE id = $1 RETURNING id', [
       auth.user.id,
@@ -630,7 +626,7 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/api/auth/2fa/enable', async (request) => {
     const auth = requireAuth(request);
     const body = parse(z.object({ password: z.string().min(1).max(200), code: z.string().min(6).max(6) }), request.body);
-    if (!(await verifyPassword(body.password, auth.user.password_hash))) throw errors.badRequest('密码不正确');
+    await verifyCurrentPassword(auth.user, body.password);
     const row = await one<{ totp_secret_enc: string | null; totp_enabled: boolean }>(
       'SELECT totp_secret_enc, totp_enabled FROM users WHERE id = $1',
       [auth.user.id],
@@ -663,7 +659,7 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post('/api/auth/2fa/disable', async (request) => {
     const auth = requireAuth(request);
     const body = parse(z.object({ password: z.string().min(1), code: z.string().min(6) }), request.body);
-    if (!(await verifyPassword(body.password, auth.user.password_hash))) throw errors.badRequest('密码不正确');
+    await verifyCurrentPassword(auth.user, body.password);
     if (!auth.user.totp_secret_enc) throw errors.badRequest('两步验证未开启');
     const secret = decryptString(auth.user.totp_secret_enc, `totp:${auth.user.id}`);
     let valid = false;
@@ -778,7 +774,13 @@ export default async function authRoutes(app: FastifyInstance) {
       request.body,
     );
     const token = `nh_${randomToken(30)}`;
-    const scopes = body.scopes?.length ? body.scopes : ['notes:read', 'notes:write'];
+    const requestedScopes = body.scopes?.length ? body.scopes : ['notes:read', 'notes:write'];
+    // A write token can always read: write-only tokens used to receive note
+    // bodies in mutation responses anyway, so keep the scope contract honest.
+    const scopes =
+      requestedScopes.includes('notes:write') && !requestedScopes.includes('notes:read')
+        ? ['notes:read', 'notes:write']
+        : requestedScopes;
     const row = await one<{ id: string }>(
       `INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [auth.user.id, body.name, sha256(token), token.slice(0, 11), JSON.stringify(scopes)],

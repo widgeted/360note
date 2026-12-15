@@ -105,6 +105,7 @@ export default function SettingsPage({ section }: { section: string }) {
                   <button
                     key={entry.id}
                     type="button"
+                    aria-current={current === entry.id ? 'page' : undefined}
                     className={cn('settings-nav-item', current === entry.id && 'active')}
                     onClick={() => navigate(`/app/settings/${entry.id}`, { state: location.state })}
                     title={t(entry.label)}

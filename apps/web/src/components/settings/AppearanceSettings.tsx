@@ -14,7 +14,7 @@ export default function AppearanceSettings() {
   const user = useAuthStore((state) => state.user);
   const setUser = useAuthStore((state) => state.setUser);
   const [theme, setTheme] = useState<ThemePreference>((user?.prefs?.theme as ThemePreference) ?? 'system');
-  const [width, setWidth] = useState<'narrow' | 'wide'>((user?.prefs?.editorWidth as 'narrow' | 'wide') ?? 'wide');
+  const [width, setWidth] = useState<'narrow' | 'standard' | 'wide'>((user?.prefs?.editorWidth as 'narrow' | 'standard' | 'wide') ?? 'standard');
   const [reduceMotion, setReduceMotion] = useState(Boolean(user?.prefs?.reduceMotion));
 
   async function persist(patch: Record<string, unknown>) {
@@ -58,9 +58,9 @@ export default function AppearanceSettings() {
       <section className="settings-section">
         <div className="settings-section-head">
           <span className="settings-section-title">{t('主题')}</span>
-          <span className="settings-section-desc">{t('跟随系统会在日落时自动切换')}</span>
+          <span className="settings-section-desc">{t('跟随系统会随系统的浅色或深色设置自动切换')}</span>
         </div>
-        <div className="theme-grid">
+        <div className="theme-grid" role="radiogroup" aria-label={t('主题')}>
           {(
             [
               { id: 'system', label: t('跟随系统'), icon: Monitor },
@@ -73,6 +73,8 @@ export default function AppearanceSettings() {
               <button
                 key={option.id}
                 type="button"
+                role="radio"
+                aria-checked={theme === option.id}
                 onClick={() => changeTheme(option.id)}
                 className={`theme-option ${theme === option.id ? 'selected' : ''}`}
               >
@@ -133,7 +135,7 @@ export default function AppearanceSettings() {
           </div>
           <div className="setting-row-control">
             <button type="button" className="btn btn-secondary btn-sm" onClick={switchLanguage}>
-              <Languages size={13} /> {locale === 'en' ? t('前往中文版') : 'Turn to English version'} <ExternalLink size={11} />
+              <Languages size={13} /> {locale === 'en' ? t('前往中文版') : t('前往英文版')} <ExternalLink size={11} />
             </button>
           </div>
         </div>
@@ -146,12 +148,26 @@ export default function AppearanceSettings() {
         <div className="setting-row">
           <div className="setting-row-main">
             <div className="setting-row-title">{t('编辑宽度')}</div>
-            <div className="setting-row-desc">{t('窄栏约 700px，宽栏约 980px。')}</div>
+            <div className="setting-row-desc">{t('窄栏约 700px，标准约 812px，宽栏约 980px。')}</div>
           </div>
           <div className="setting-row-control">
-            <div className="segmented">
-              <button type="button" className={width === 'narrow' ? 'active' : ''} onClick={() => { setWidth('narrow'); void persist({ editorWidth: 'narrow' }); }}>{t('窄')}</button>
-              <button type="button" className={width === 'wide' ? 'active' : ''} onClick={() => { setWidth('wide'); void persist({ editorWidth: 'wide' }); }}>{t('宽')}</button>
+            <div className="segmented" role="radiogroup" aria-label={t('编辑宽度')}>
+              {([
+                { id: 'narrow', label: t('窄') },
+                { id: 'standard', label: t('标准') },
+                { id: 'wide', label: t('宽') },
+              ] as const).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={width === option.id}
+                  className={width === option.id ? 'active' : ''}
+                  onClick={() => { setWidth(option.id); void persist({ editorWidth: option.id }); }}
+                >
+                  {option.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>

@@ -32,7 +32,7 @@ import { useAppStore } from '../stores/app';
 import { useAuthStore } from '../stores/auth';
 import { useT } from '../lib/i18n';
 import { api } from '../lib/api';
-import { getStoredTheme, storeTheme } from '../lib/theme';
+import { getStoredTheme, resolveTheme, storeTheme } from '../lib/theme';
 import { useIsMobile } from '../lib/useMediaQuery';
 import { formatNoteDate, shortcutLabel } from '../lib/utils';
 import { toast } from '../stores/toast';
@@ -162,7 +162,7 @@ export function CommandPalette() {
   }
 
   async function toggleTheme() {
-    const current = getStoredTheme();
+    const current = resolveTheme(getStoredTheme());
     const next = current === 'dark' ? 'light' : 'dark';
     storeTheme(next);
     try {
@@ -295,8 +295,8 @@ export function CommandPalette() {
     {
       id: 'theme',
       title: t('切换明暗主题'),
-      description: getStoredTheme() === 'dark' ? t('当前：深色') : t('当前：浅色'),
-      icon: getStoredTheme() === 'dark' ? <Sun size={15} /> : <Moon size={15} />,
+      description: resolveTheme(getStoredTheme()) === 'dark' ? t('当前：深色') : t('当前：浅色'),
+      icon: resolveTheme(getStoredTheme()) === 'dark' ? <Sun size={15} /> : <Moon size={15} />,
       keywords: 'theme dark light mode',
       run: () => void toggleTheme(),
     },

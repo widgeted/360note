@@ -8,6 +8,7 @@ import { readAttachment } from './storage.js';
 import { one } from '../db.js';
 
 const exec = promisify(execFile);
+const MAX_QUEUE = 200;
 let active = 0;
 const queue: Array<() => Promise<void>> = [];
 
@@ -37,6 +38,11 @@ export function queueOcr(
   mime: string,
   log: { warn: (obj: unknown, msg?: string) => void },
 ): void {
+  if (queue.length >= MAX_QUEUE) {
+    log.warn({ attachmentId, queue: queue.length }, 'OCR queue full; skipping');
+    void one('UPDATE attachments SET ocr_status = $2 WHERE id = $1', [attachmentId, 'failed']).catch(() => {});
+    return;
+  }
   queue.push(async () => {
     const temp = path.join(paths.temp, `ocr-${crypto.randomUUID()}`);
     try {

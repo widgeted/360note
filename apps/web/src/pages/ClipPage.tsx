@@ -16,10 +16,23 @@ export default function ClipPage() {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const workspaces = useAuthStore((state) => state.workspaces);
-  const workspaceId =
-    localStorage.getItem('nh-workspace') ||
-    workspaces.find((workspace) => workspace.kind === 'personal')?.id ||
-    workspaces[0]?.id;
+  const eligibleWorkspaces = workspaces.filter(
+    (workspace) => workspace.kind !== 'vault' && ['owner', 'admin', 'editor'].includes(workspace.role),
+  );
+  const [workspaceId, setWorkspaceId] = useState(() => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem('nh-workspace');
+    } catch {
+      /* storage may be unavailable */
+    }
+    return (
+      eligibleWorkspaces.find((workspace) => workspace.id === stored)?.id ||
+      eligibleWorkspaces.find((workspace) => workspace.kind === 'personal')?.id ||
+      eligibleWorkspaces[0]?.id ||
+      ''
+    );
+  });
 
   const pageTitle = params.get('title') ?? '';
   const pageUrl = params.get('url') ?? '';
@@ -78,6 +91,16 @@ export default function ClipPage() {
             <label htmlFor="clip-title">{t('标题')}</label>
             <input id="clip-title" className="input" value={title} onChange={(event) => setTitle(event.target.value)} required />
           </div>
+          {eligibleWorkspaces.length > 1 && (
+            <div className="field">
+              <label htmlFor="clip-workspace">{t('保存到空间')}</label>
+              <select id="clip-workspace" className="select" value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>
+                {eligibleWorkspaces.map((workspace) => (
+                  <option key={workspace.id} value={workspace.id}>{workspace.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="field">
             <label htmlFor="clip-body">{t('内容')}</label>
             <textarea id="clip-body" className="textarea" value={body} onChange={(event) => setBody(event.target.value)} style={{ minHeight: 150 }} rows={7} />

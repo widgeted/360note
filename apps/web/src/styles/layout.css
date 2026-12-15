@@ -1309,7 +1309,7 @@ kbd {
   justify-content: center;
   gap: 6px 18px;
   max-width: 680px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-tertiary);
 }
 
@@ -1335,7 +1335,7 @@ kbd {
   bottom: 0;
   /* Above the app/sidebar (10/60) and later in DOM than the mobile drawer. */
   z-index: 60;
-  width: min(350px, 86vw);
+  width: min(var(--context-width), 86vw);
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -2201,7 +2201,7 @@ kbd {
   border-radius: 5px;
   background: var(--blue-soft);
   color: var(--blue);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -2231,7 +2231,7 @@ kbd {
 .split-preview-meta {
   margin-bottom: 16px;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .split-preview-empty {
@@ -2286,7 +2286,7 @@ kbd {
   border-radius: 5px;
   background: var(--amber-soft);
   color: var(--amber-strong);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -2390,7 +2390,7 @@ kbd {
 
 .reference-picker-excerpt {
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .reference-picker-meta {
@@ -2398,7 +2398,7 @@ kbd {
   gap: 8px;
   overflow: hidden;
   color: var(--text-faint);
-  font-size: 11.5px;
+  font-size: 13px;
   white-space: nowrap;
 }
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import AdmZip from 'adm-zip';
+import { SafeZip } from './zip-reader.js';
 import matter from 'gray-matter';
 import { XMLParser } from 'fast-xml-parser';
 import { NodeHtmlMarkdown } from 'node-html-markdown';
@@ -64,36 +64,32 @@ function safeZipName(name: string): string {
 }
 
 async function extractZip(zipPath: string, targetDir: string): Promise<Map<string, string>> {
-  const zip = new AdmZip(zipPath);
-  const entries = zip.getEntries();
-  if (entries.length > MAX_ENTRIES) throw errors.badRequest('压缩包内文件过多');
-  let total = 0;
-  const files = new Map<string, string>();
-  for (const entry of entries) {
-    if (entry.isDirectory) continue;
-    const name = safeZipName(entry.entryName);
-    if (name.startsWith('__MACOSX/') || name.startsWith('.DS_Store')) continue;
-    // Reject oversized entries from their headers before inflating them. A
-    // small zip can declare gigabytes and otherwise exhaust server memory.
-    const declared = Number(entry.header.size ?? 0);
-    const compressed = Number(entry.header.compressedSize ?? 0);
-    if (declared > MAX_ZIP_BYTES || total + declared > MAX_ZIP_BYTES) {
-      throw errors.badRequest('解压后的文件过大');
+  // Stream entries with yauzl (SafeZip) instead of inflating them into heap
+  // buffers with AdmZip; a malicious archive must not exhaust memory.
+  const zip = await SafeZip.open(zipPath, {
+    maxEntries: MAX_ENTRIES,
+    maxEntryBytes: MAX_ZIP_BYTES,
+    maxTotalBytes: MAX_ZIP_BYTES,
+    maxCompressionRatio: MAX_COMPRESSION_RATIO,
+  });
+  try {
+    const files = new Map<string, string>();
+    const root = path.resolve(targetDir);
+    for (const entry of zip.list()) {
+      if (entry.isDirectory) continue;
+      const name = safeZipName(entry.name);
+      if (name.startsWith('__MACOSX/') || name.startsWith('.DS_Store')) continue;
+      const output = path.join(targetDir, name);
+      const resolved = path.resolve(output);
+      if (!resolved.startsWith(root + path.sep)) throw errors.badRequest('压缩包包含不安全的路径');
+      await fs.mkdir(path.dirname(output), { recursive: true });
+      await zip.copyToFile(entry.name, output, MAX_ZIP_BYTES);
+      files.set(name, output);
     }
-    if (declared > 1024 * 1024 && (compressed === 0 || declared / compressed > MAX_COMPRESSION_RATIO)) {
-      throw errors.badRequest('压缩包压缩比异常');
-    }
-    const data = entry.getData();
-    total += data.length;
-    if (total > MAX_ZIP_BYTES) throw errors.badRequest('解压后的文件过大');
-    const output = path.join(targetDir, name);
-    const resolved = path.resolve(output);
-    if (!resolved.startsWith(path.resolve(targetDir) + path.sep)) throw errors.badRequest('压缩包包含不安全的路径');
-    await fs.mkdir(path.dirname(output), { recursive: true });
-    await fs.writeFile(output, data);
-    files.set(name, output);
+    return files;
+  } finally {
+    zip.close();
   }
-  return files;
 }
 
 function uniqueKey(): string {

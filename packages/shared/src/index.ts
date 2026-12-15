@@ -29,7 +29,7 @@ export interface User {
 export interface UserPrefs {
   theme?: ThemePreference;
   locale?: 'zh-CN' | 'en';
-  editorWidth?: 'narrow' | 'wide';
+  editorWidth?: 'narrow' | 'standard' | 'wide';
   spellcheck?: boolean;
   defaultFolderId?: string | null;
   defaultNoteFormat?: 'rich' | 'markdown';

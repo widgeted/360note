@@ -9,7 +9,7 @@ export function ToastViewport() {
   const dismiss = useToastStore((state) => state.dismiss);
   if (!toasts.length) return null;
   return createPortal(
-    <div className="toast-viewport" role="region" aria-label={translate('通知')}>
+    <div className="toast-viewport" role="region" aria-label={translate('通知消息')}>
       {toasts.map((toast) => (
         <div
           key={toast.id}

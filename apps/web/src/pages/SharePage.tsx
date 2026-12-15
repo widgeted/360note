@@ -27,7 +27,7 @@ import { Avatar } from '../components/Avatar';
 
 function readShareBootstrap(token?: string): PublicShare | null {
   if (typeof document === 'undefined' || !token) return null;
-  const el = document.getElementById('nh-share-bootstrap');
+  const el = document.querySelector('script[type="application/json"][data-share-bootstrap]');
   const raw = el?.textContent;
   if (!raw) return null;
   try {
@@ -49,9 +49,16 @@ export default function SharePage() {
   const [share, setShare] = useState<PublicShare | null>(seed);
   const [loading, setLoading] = useState(!seed);
   const [error, setError] = useState<string | null>(null);
+  const [retryable, setRetryable] = useState(false);
   const [password, setPassword] = useState('');
   const [unlocking, setUnlocking] = useState(false);
-  const [guestName, setGuestName] = useState(() => localStorage.getItem('nh-guest-name') ?? '');
+  const [guestName, setGuestName] = useState(() => {
+    try {
+      return localStorage.getItem('nh-guest-name') ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [commentBody, setCommentBody] = useState('');
   const [posting, setPosting] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -65,6 +72,7 @@ export default function SharePage() {
 
   async function load() {
     if (!token) return;
+    setLoading(true);
     try {
       const data = await api.get<PublicShare>(`/api/public/shares/${token}`);
       setShare(data);
@@ -72,9 +80,13 @@ export default function SharePage() {
       setEditTitle(data.note.title);
       document.title = `${data.note.title} — ${brand}`;
       setError(null);
+      setRetryable(false);
     } catch (error) {
-      setError((error as Error).message || t('分享链接不存在或已失效'));
-      document.title = `${t('链接不存在或已失效')} — ${brand}`;
+      const status = error instanceof ApiError ? error.status : 0;
+      const transient = status === 0 || status >= 500 || status === 429;
+      setRetryable(transient);
+      setError(transient ? (error as Error).message : null);
+      if (!transient) document.title = `${t('链接不存在或已失效')} — ${brand}`;
     } finally {
       setLoading(false);
     }
@@ -116,7 +128,11 @@ export default function SharePage() {
   async function submitComment(event: FormEvent) {
     event.preventDefault();
     if (!token || !commentBody.trim()) return;
-    if (guestName.trim()) localStorage.setItem('nh-guest-name', guestName.trim());
+    try {
+      if (guestName.trim()) localStorage.setItem('nh-guest-name', guestName.trim());
+    } catch {
+      /* private mode or storage disabled */
+    }
     setPosting(true);
     setCommentError(null);
     try {
@@ -188,10 +204,16 @@ export default function SharePage() {
       <div className="public-page">
         <PublicHeader minimal />
         <div className="public-gate">
-          <div className="public-gate-icon"><LockKeyhole size={22} /></div>
-          <h1>{t('链接不存在或已失效')}</h1>
-          <p>{error ?? t('它可能已被撤销、过期，或链接不完整。')}</p>
-          <Link to="/" className="btn btn-secondary public-gate-cta">{t('了解 360笔记')}</Link>
+          <div className="public-gate-icon">{retryable ? <AlertCircle size={22} /> : <LockKeyhole size={22} />}</div>
+          <h1>{retryable ? t('暂时无法加载分享') : t('链接不存在或已失效')}</h1>
+          <p>{retryable ? (error || t('网络或服务暂时不可用，请稍后重试。')) : t('它可能已被撤销、过期，或链接不完整。')}</p>
+          {retryable ? (
+            <button type="button" className="btn btn-primary public-gate-cta" onClick={() => void load()}>
+              {t('重试')}
+            </button>
+          ) : (
+            <Link to="/" className="btn btn-secondary public-gate-cta">{t('了解 360笔记')}</Link>
+          )}
         </div>
       </div>
     );

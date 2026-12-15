@@ -379,7 +379,7 @@ export default function RegisterPage() {
         </button>
       </form>
       <p className="auth-switch">
-        {t('已经有账户？')} <Link to="/login">{t('登录')}</Link>
+        {t('已经有账户？')} <Link to={nextParam ? `/login?next=${encodeURIComponent(next)}` : '/login'}>{t('登录')}</Link>
       </p>
       <p className="auth-legal">
         {t('注册后会生成一个恢复密钥。请提前准备一个离线保存的位置。')}

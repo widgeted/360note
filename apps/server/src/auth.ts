@@ -7,6 +7,7 @@ import { errors } from './lib/errors.js';
 import { shouldRenewSession, touchSession } from './lib/session-renewal.js';
 import type { AuthContext, DbSession, DbUser } from './lib/users.js';
 import { setRequestIdentity } from './lib/request-context.js';
+import { redactUrl } from './lib/log-redact.js';
 
 const COOKIE_NAME = config.env === 'production' ? '__Host-nh_session' : 'nh_session';
 const DEVICE_COOKIE_NAME = config.env === 'production' ? '__Host-nh_device' : 'nh_device';
@@ -128,7 +129,7 @@ async function logSessionDenial(app: FastifyInstance, request: FastifyRequest, r
   } catch (error) {
     app.log.error({ error }, 'failed to classify rejected session cookie');
   }
-  app.log.warn({ reason, userId, expiresAt, method: request.method, path: request.url }, 'session cookie rejected');
+  app.log.warn({ reason, userId, expiresAt, method: request.method, path: redactUrl(request.url) }, 'session cookie rejected');
 }
 
 async function resolveAuthWithRetry(request: FastifyRequest, reply: FastifyReply): Promise<AuthContext | null> {
@@ -152,13 +153,6 @@ export default fp(async function authPlugin(app: FastifyInstance) {
       // Fastify trustProxy is configured at the instance level; this is a no-op safety marker.
     }
 
-    // CSRF: cookie-authenticated mutations require the custom header. Bearer API calls are exempt.
-    const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
-    const bearer = request.headers.authorization?.startsWith('Bearer ');
-    if (isMutation && !bearer && request.headers['x-360note-csrf'] !== '1') {
-      return reply.status(403).send({ error: { code: 'CSRF_REQUIRED', message: '缺少安全请求头' } });
-    }
-
     try {
       request.auth = await resolveAuthWithRetry(request, reply);
     } catch (error) {
@@ -177,32 +171,61 @@ export default fp(async function authPlugin(app: FastifyInstance) {
       setRequestIdentity({ vaultToken: vaultHeader });
     }
 
+    // CSRF: cookie-authenticated mutations require the custom header. Valid
+    // Bearer API calls are exempt; public share endpoints authenticate by the
+    // capability token in the URL (or a SameSite=Lax cookie) and are exempt so
+    // scripts/AI clients can comment and edit as documented.
+    const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+    const publicShareEndpoint = request.url.startsWith('/api/public/');
+    if (isMutation && !publicShareEndpoint && !request.auth?.tokenId && request.headers['x-360note-csrf'] !== '1') {
+      return reply.status(403).send({ error: { code: 'CSRF_REQUIRED', message: '缺少安全请求头' } });
+    }
+
     // Bearer tokens are deliberately limited to the notes API. They cannot
     // manage sessions, tokens, backups, admin settings or account deletion.
     if (request.auth?.tokenId) {
-      const path = request.url.split('?')[0];
+      const rawPath = request.url.split('?')[0];
+      // Fastify decodes static path segments after matching (e.g. `%73hares`
+      // matches `/shares`). Never make authorization decisions from an
+      // un-normalized URL: reject encoded/traversal paths for token calls and
+      // run the allow-list against the decoded path.
+      let path: string;
+      try {
+        path = decodeURIComponent(rawPath);
+      } catch {
+        return reply.status(403).send({ error: { code: 'TOKEN_SCOPE', message: '此 API 令牌无权访问该接口' } });
+      }
+      if (rawPath.includes('%') || path.includes('..') || path.includes('//')) {
+        return reply.status(403).send({ error: { code: 'TOKEN_SCOPE', message: '此 API 令牌无权访问该接口' } });
+      }
       const isMcp = path === '/api/mcp';
+      const within = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
       const allowed =
         isMcp ||
         (path === '/api/auth/me' && request.method === 'GET') ||
         (path === '/api/workspaces' && request.method === 'GET') ||
-        path.startsWith('/api/notes') ||
-        path.startsWith('/api/folders') ||
-        path.startsWith('/api/tags') ||
-        path.startsWith('/api/search') ||
-        path.startsWith('/api/attachments') ||
-        path.startsWith('/api/export');
+        within('/api/notes') ||
+        within('/api/folders') ||
+        within('/api/tags') ||
+        within('/api/search') ||
+        within('/api/attachments') ||
+        within('/api/export');
       if (!allowed || path.includes('/shares')) {
         return reply.status(403).send({ error: { code: 'TOKEN_SCOPE', message: '此 API 令牌无权访问该接口' } });
       }
+      // `notes:write` includes reading (the UI and token creation always grant
+      // both), so a write token can never act as a read-less credential that
+      // still receives note bodies in mutation responses.
+      const scopes = request.auth.tokenScopes ?? [];
+      const has = (scope: 'notes:read' | 'notes:write') =>
+        scopes.includes('*') || scopes.includes(scope) || (scope === 'notes:read' && scopes.includes('notes:write'));
       // Every MCP call is an HTTP POST, so the generic method-based scope check
       // cannot tell a read tool from a write tool. mcp.ts enforces the scope
       // for each tool instead.
       if (!isMcp) {
         const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
         const required = mutation ? 'notes:write' : 'notes:read';
-        const scopes = request.auth.tokenScopes ?? [];
-        if (!scopes.includes('*') && !scopes.includes(required)) {
+        if (!has(required)) {
           return reply.status(403).send({ error: { code: 'TOKEN_SCOPE', message: `此 API 令牌缺少 ${required} 权限` } });
         }
       }
@@ -217,9 +240,11 @@ export function requireAuth(request: FastifyRequest): AuthContext {
 
 export function hasScope(auth: AuthContext, scope: 'notes:read' | 'notes:write' | 'admin'): boolean {
   if (!auth.tokenId) return true;
-  // Token scopes live in the DB; auth resolution intentionally keeps this light.
-  // The route guard below checks the token row when it matters.
-  return true;
+  const scopes = auth.tokenScopes ?? [];
+  if (scopes.includes('*')) return true;
+  if (scope === 'admin') return false;
+  if (scope === 'notes:read') return scopes.includes('notes:read') || scopes.includes('notes:write');
+  return scopes.includes('notes:write');
 }
 
 export function clientIp(request: FastifyRequest): string {

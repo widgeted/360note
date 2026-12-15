@@ -105,6 +105,8 @@ export default function AdminSettings() {
   const [drillBusy, setDrillBusy] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [deleteComment, setDeleteComment] = useState<string | null>(null);
+  const [backupDownloadTarget, setBackupDownloadTarget] = useState<string | null>(null);
+  const [exportingAudit, setExportingAudit] = useState(false);
 
   useEffect(() => {
     api.get<{ stats: Stats; instance: typeof instance; runtime: typeof runtime }>('/api/admin/stats').then((res) => {
@@ -248,7 +250,6 @@ export default function AdminSettings() {
   }
 
   async function downloadInstanceBackup(id: string) {
-    if (!window.confirm(t('整站备份包含全库笔记、评论和账户元数据。确认由受控运维流程下载？'))) return;
     try {
       const response = await fetch(`/api/admin/instance-backups/${id}/download`, {
         credentials: 'same-origin',
@@ -445,11 +446,28 @@ export default function AdminSettings() {
     ]);
   }
 
-  function exportAudit() {
-    downloadCsv('360note-audit.csv', [
-      ['time', 'actor', 'action', 'ip'],
-      ...visibleAudit.map((entry) => [entry.createdAt, entry.actorName ?? '', entry.action, entry.ip ?? '']),
-    ]);
+  async function exportAudit() {
+    setExportingAudit(true);
+    try {
+      const all: AuditEntry[] = [];
+      for (let offset = 0; offset < 100_000; offset += 200) {
+        const response = await api.get<{ entries: AuditEntry[]; total: number }>(`/api/admin/audit?limit=200&offset=${offset}`);
+        all.push(...response.entries);
+        if (all.length >= response.total || response.entries.length === 0) break;
+      }
+      const query = auditQuery.trim().toLowerCase();
+      const filtered = query
+        ? all.filter((entry) => [entry.action, entry.actorName ?? '', entry.ip ?? ''].some((value) => value.toLowerCase().includes(query)))
+        : all;
+      downloadCsv('360note-audit.csv', [
+        ['time', 'actor', 'action', 'ip'],
+        ...filtered.map((entry) => [entry.createdAt, entry.actorName ?? '', entry.action, entry.ip ?? '']),
+      ]);
+    } catch (error) {
+      toast('error', t('导出失败'), (error as Error).message);
+    } finally {
+      setExportingAudit(false);
+    }
   }
 
   return (
@@ -459,11 +477,13 @@ export default function AdminSettings() {
 
       {pageError && <LoadFailure message={pageError} onRetry={() => window.location.reload()} />}
 
-      <div className="admin-tabs">
+      <div className="admin-tabs" role="tablist">
         {ADMIN_PAGES.map(([id, label]) => (
           <button
             key={id}
             type="button"
+            role="tab"
+            aria-selected={page === id}
             className={cn('admin-tab', page === id && 'active')}
             aria-current={page === id ? 'page' : undefined}
             onClick={() => navigate(id === 'overview' ? '/app/settings/admin' : `/app/settings/admin/${id}`)}
@@ -496,9 +516,9 @@ export default function AdminSettings() {
             <span className="settings-section-desc">{contentTab === 'shares' ? t('共 {n} 条链接', { n: sharesTotal }) : t('共 {n} 条评论', { n: commentsTotal })}</span>
           </div>
           <div className="setting-inline-form" style={{ marginBottom: 6 }}>
-            <div className="segmented">
-              <button type="button" className={contentTab === 'shares' ? 'active' : ''} onClick={() => { setContentTab('shares'); setContentQuery(''); }}>{t('分享链接')}</button>
-              <button type="button" className={contentTab === 'comments' ? 'active' : ''} onClick={() => { setContentTab('comments'); setContentQuery(''); }}>{t('公开评论')}</button>
+            <div className="segmented" role="radiogroup" aria-label={t('公开内容')}>
+              <button type="button" role="radio" aria-checked={contentTab === 'shares'} className={contentTab === 'shares' ? 'active' : ''} onClick={() => { setContentTab('shares'); setContentQuery(''); }}>{t('分享链接')}</button>
+              <button type="button" role="radio" aria-checked={contentTab === 'comments'} className={contentTab === 'comments' ? 'active' : ''} onClick={() => { setContentTab('comments'); setContentQuery(''); }}>{t('公开评论')}</button>
             </div>
             <div className="field" style={{ flex: 1, minWidth: 180, maxWidth: 320 }}>
               <input className="input input-sm" value={contentQuery} onChange={(event) => setContentQuery(event.target.value)} placeholder={t('筛选当前页…')} />
@@ -626,7 +646,7 @@ export default function AdminSettings() {
               </span>
               <span style={{ display: 'flex', gap: 4 }}>
                 {backup.offsiteStatus === 'failed' && <button type="button" className="icon-btn icon-btn-sm" onClick={() => void retryInstanceBackupUpload(backup.id)} aria-label={t('重试上传')} title={t('重试上传')}><CloudUpload size={13} /></button>}
-                <button type="button" className="icon-btn icon-btn-sm" onClick={() => void downloadInstanceBackup(backup.id)} aria-label={t('下载')} title={t('下载')}><Download size={13} /></button>
+                <button type="button" className="icon-btn icon-btn-sm" onClick={() => setBackupDownloadTarget(backup.id)} aria-label={t('下载')} title={t('下载')}><Download size={13} /></button>
                 <button type="button" className="icon-btn icon-btn-sm" onClick={() => void removeInstanceBackup(backup.id)} aria-label={t('删除')}><Trash2 size={13} /></button>
               </span>
             </div>
@@ -834,8 +854,8 @@ export default function AdminSettings() {
           <div className="field" style={{ flex: 1, minWidth: 180, maxWidth: 320 }}>
             <input className="input input-sm" value={auditQuery} onChange={(event) => setAuditQuery(event.target.value)} placeholder={t('筛选当前页…')} />
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={exportAudit} disabled={visibleAudit.length === 0}>
-            <Download size={13} /> {t('导出 CSV')}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void exportAudit()} disabled={exportingAudit || (auditTotal === 0 && !auditQuery.trim())}>
+            {exportingAudit ? <span className="spinner" /> : <Download size={13} />} {t('导出全部 CSV')}
           </button>
         </div>
         <div className="admin-log-list">
@@ -866,6 +886,20 @@ export default function AdminSettings() {
           </button>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={Boolean(backupDownloadTarget)}
+        onClose={() => setBackupDownloadTarget(null)}
+        onConfirm={async () => {
+          if (!backupDownloadTarget) return;
+          await downloadInstanceBackup(backupDownloadTarget);
+          setBackupDownloadTarget(null);
+        }}
+        title={t('下载整站备份？')}
+        description={t('整站备份包含全库笔记、评论和账户元数据。确认由受控运维流程下载？')}
+        confirmLabel={t('下载')}
+        danger
+      />
 
       <ConfirmDialog
         open={Boolean(deleteComment)}

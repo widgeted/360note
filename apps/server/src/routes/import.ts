@@ -17,7 +17,9 @@ import { executeImport } from '../services/import.js';
 const MAX_IMPORT_BYTES = 250 * 1024 * 1024;
 
 export default async function importRoutes(app: FastifyInstance) {
-  app.post('/api/import/upload', async (request, reply) => {
+  app.post('/api/import/upload', {
+    config: { rateLimit: { max: 20, timeWindow: '10 minutes' } },
+  }, async (request, reply) => {
     const auth = requireAuth(request);
     const { workspaceId } = parse(z.object({ workspaceId: z.string().uuid() }), request.query);
     await requireWorkspace(auth.user.id, workspaceId, 'write');

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { api } from '../lib/api';
 import { setVaultHeader } from '../lib/vault-header';
+import { translate } from '../lib/i18n';
 
 interface VaultState {
   tokens: Record<string, string>;
@@ -54,7 +55,7 @@ export const useVaultStore = create<VaultState>((set, get) => ({
       `/api/workspaces/${workspaceId}/vault/unlock`,
       { password },
     );
-    if (!response.vaultToken) throw new Error('服务器未返回解锁凭证');
+    if (!response.vaultToken) throw new Error(translate('服务器未返回解锁凭证'));
     get().setToken(workspaceId, response.vaultToken);
   },
 
@@ -63,7 +64,7 @@ export const useVaultStore = create<VaultState>((set, get) => ({
       `/api/workspaces/${workspaceId}/vault/recovery`,
       { recoveryKey, newPassword },
     );
-    if (!response.vaultToken) throw new Error('服务器未返回解锁凭证');
+    if (!response.vaultToken) throw new Error(translate('服务器未返回解锁凭证'));
     get().setToken(workspaceId, response.vaultToken);
     return response.recoveryKey;
   },

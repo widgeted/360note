@@ -34,7 +34,7 @@ const COPIES: Record<string, Record<'zh-CN' | 'en', PageCopy>> = {
     'zh-CN': {
       title: '360笔记 — 把想法留下，把知识连起来',
       description:
-        '360笔记：一个安静、快速、本地优先的笔记空间。支持 Markdown、双向链接、标签、附件、全文搜索与端到端加密空间，记录想法，建立联系，发布作品。',
+        '360笔记：一个安静、快速、本地优先的笔记空间。支持 Markdown、双向链接、标签、附件、全文搜索与服务端加密空间，记录想法，建立联系，发布作品。',
       keywords: [
         '360笔记',
         '笔记软件',
@@ -42,7 +42,7 @@ const COPIES: Record<string, Record<'zh-CN' | 'en', PageCopy>> = {
         'Markdown 编辑器',
         '双向链接笔记',
         '知识管理工具',
-        '端到端加密笔记',
+        '加密空间笔记',
         '360note',
         'note taking app',
       ],
@@ -50,7 +50,7 @@ const COPIES: Record<string, Record<'zh-CN' | 'en', PageCopy>> = {
     en: {
       title: '360note — Keep ideas, connect knowledge',
       description:
-        '360note is a calm, fast, local-first notebook: Markdown editing, backlinks, tags, attachments, full-text search and end-to-end encrypted spaces. Keep ideas, connect knowledge.',
+        '360note is a calm, fast, local-first notebook: Markdown editing, backlinks, tags, attachments, full-text search and server-side encrypted spaces. Keep ideas, connect knowledge.',
       keywords: [
         '360note',
         'note taking app',
@@ -58,7 +58,7 @@ const COPIES: Record<string, Record<'zh-CN' | 'en', PageCopy>> = {
         'Markdown editor',
         'backlinks notes',
         'knowledge management',
-        'encrypted notes',
+        'encrypted spaces',
         'notebook app',
       ],
     },
@@ -95,13 +95,13 @@ const COPIES: Record<string, Record<'zh-CN' | 'en', PageCopy>> = {
     'zh-CN': {
       title: '服务条款 — 360笔记',
       description:
-        '360笔记服务条款：账户与订阅、可接受使用范围、内容所有权与备份责任、服务变更与终止条件。',
+        '360笔记服务条款：账户与使用规范、可接受使用范围、内容所有权与备份责任、服务变更与终止条件。',
       keywords: ['360笔记服务条款', '笔记软件使用条款'],
     },
     en: {
       title: 'Terms of Service — 360note',
       description:
-        '360note terms of service: accounts and subscriptions, acceptable use, ownership of your content and backup responsibilities, service changes and termination.',
+        '360note terms of service: accounts and acceptable use, ownership of your content and backup responsibilities, service changes and termination.',
       keywords: ['360note terms of service', 'terms of use'],
     },
   },

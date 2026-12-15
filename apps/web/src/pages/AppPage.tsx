@@ -193,7 +193,13 @@ export default function AppPage() {
     if (requestedPanel === 'comments' || requestedPanel === 'history' || requestedPanel === 'backlinks' || requestedPanel === 'info') {
       setContextTab(requestedPanel);
     }
-  }, [note?.id, requestedPanel, setContextTab]);
+    // Consume the deep-link parameter once so opening another note does not
+    // keep forcing the same panel open.
+    const params = new URLSearchParams(location.search);
+    params.delete('panel');
+    const search = params.toString();
+    navigate({ pathname: location.pathname, search: search ? `?${search}` : '' }, { replace: true });
+  }, [note?.id, requestedPanel, setContextTab, location.pathname, location.search, navigate]);
 
   useEffect(() => {
     if (!workspaceId || splitWorkspaceRef.current !== workspaceId) return;

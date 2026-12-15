@@ -94,6 +94,15 @@ AI 工具卡片还有“查看接入说明”，列出 MCP、聊天型 AI、CLI/
 在链接后加 `?format=markdown`（或请求头 `Accept: text/markdown`）会返回干净
 Markdown，附件 URL 为绝对地址。密码分享在解锁前不会泄露正文。
 
+密码分享的机器访问流程：
+
+1. `POST /api/public/shares/<token>/unlock`，请求体 `{"password":"..."}`；响应返回 `accessToken`（有效期 2 小时）。
+2. 后续请求在 `x-share-access: <accessToken>` 请求头中带上它：
+   - `GET /s/<token>?format=markdown` 或 `GET /s/<token>?format=json`；
+   - `POST /api/public/shares/<token>/comments` 与 `PUT /api/public/shares/<token>/note`。
+   浏览器中解锁会写入 `nh_share_access` Cookie，供 `/api/public/*` 使用；直接访问 `/s/...` 的机器客户端请使用请求头。
+3. 公开分享的评论/编辑以链接能力 token（或解锁 token）认证，**不需要** `X-360note-CSRF` 请求头。
+
 普通聊天 AI 通常只能阅读；评论/编辑需要能发送 HTTP 请求的 Agent。
 
 ## 7. 机器可读说明

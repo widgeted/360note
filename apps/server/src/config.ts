@@ -20,6 +20,16 @@ function requiredInProduction(name: string): string {
   return value ?? '';
 }
 
+function sessionSecretFromEnv(): string {
+  const value = requiredInProduction('SESSION_SECRET');
+  if (process.env.NODE_ENV === 'production') {
+    if (value.length < 32 || /change-me|dev-secret/i.test(value)) {
+      throw new Error('SESSION_SECRET must be at least 32 characters of random data in production');
+    }
+  }
+  return value || 'dev-session-secret-change-me-please';
+}
+
 let appVersion = '0.0.0';
 try {
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as { version?: string };
@@ -37,7 +47,7 @@ export const config = {
   databaseUrl:
     process.env.DATABASE_URL ||
     'postgres://360note:360note@127.0.0.1:5432/360note',
-  sessionSecret: requiredInProduction('SESSION_SECRET') || 'dev-session-secret-change-me-please',
+  sessionSecret: sessionSecretFromEnv(),
   masterKeyB64: requiredInProduction('NOTE360_MASTER_KEY') || '',
   dataDir,
   webDist: process.env.WEB_DIST || path.join(repoRoot, 'apps/web/dist'),

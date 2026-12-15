@@ -343,7 +343,9 @@ export default async function workspaceRoutes(app: FastifyInstance) {
     return { recoveryKey: newRecoveryKey, vaultToken };
   });
 
-  app.post('/api/workspaces/:id/vault/recovery/regenerate', async (request) => {
+  app.post('/api/workspaces/:id/vault/recovery/regenerate', {
+    config: { rateLimit: { max: 8, timeWindow: '1 minute' } },
+  }, async (request) => {
     const auth = requireAuth(request);
     const { id } = parse(z.object({ id: z.string().uuid() }), request.params);
     await requireWorkspace(auth.user.id, id, 'manage');

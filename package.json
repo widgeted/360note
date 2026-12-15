@@ -24,5 +24,12 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "minimatch": "^11.0.13",
+    "ws": "^8.23.2",
+    "@fastify/static": {
+      "glob": "^14.0.9"
+    }
   }
 }

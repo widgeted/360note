@@ -418,6 +418,9 @@ export default async function shareRoutes(app: FastifyInstance) {
       title: body.title,
       contentMd: canonicalContent,
       reason: 'auto',
+      // The guest only has a capability for this note; renaming it must never
+      // rewrite [[wiki links]] in other (private or trashed) notes.
+      propagateLinks: false,
     });
     await audit({ action: 'share.public_edit', targetType: 'note', targetId: note.id, meta: { guestName: body.guestName || '访客' }, ip: clientIp(request) });
     await notify({
@@ -526,7 +529,9 @@ export default async function shareRoutes(app: FastifyInstance) {
     return reply
       .headers(sendFileHeaders(row.filename, responseMime, etag))
       .header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
-      .header('Cache-Control', 'private, max-age=86400')
+      .header('Cross-Origin-Resource-Policy', 'same-origin')
+      .header('Vary', 'Cookie')
+      .header('Cache-Control', share.password_hash ? 'no-store' : 'private, max-age=60, must-revalidate')
       .send(data);
   });
 }

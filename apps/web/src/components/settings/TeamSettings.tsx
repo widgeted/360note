@@ -60,6 +60,9 @@ export default function TeamSettings() {
   const [removeMember, setRemoveMember] = useState<WorkspaceMember | null>(null);
   const [ownerTarget, setOwnerTarget] = useState<WorkspaceMember | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmName, setDeleteConfirmName] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [createName, setCreateName] = useState('');
   const [createKind, setCreateKind] = useState<'personal' | 'team' | 'vault'>('team');
   const [createIcon, setCreateIcon] = useState('👥');
@@ -265,6 +268,9 @@ export default function TeamSettings() {
   }
 
   async function deleteWorkspace() {
+    if (!workspace || deleteConfirmName.trim() !== workspace.name.trim()) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
       await api.delete(`/api/workspaces/${workspaceId}`);
       await refreshAuth();
@@ -272,7 +278,10 @@ export default function TeamSettings() {
       setDeleteOpen(false);
       navigate('/app');
     } catch (error) {
+      setDeleteError((error as Error).message);
       toast('error', t('删除失败'), (error as Error).message);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -623,7 +632,7 @@ export default function TeamSettings() {
                 <div className="setting-row-title">{workspace.kind === 'personal' ? t('删除个人空间') : t('删除空间')}</div>
                 <div className="setting-row-desc">{workspace.kind === 'personal' ? t('个人空间中的笔记、附件会被删除。删除后仍会保留其他空间。') : t('空间及其中的笔记、附件会被删除。此操作需要先下载备份。')}</div>
               </div>
-              <div className="setting-row-control"><button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => setDeleteOpen(true)}><Trash2 size={13} /> {t('删除空间')}</button></div>
+              <div className="setting-row-control"><button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => { setDeleteConfirmName(''); setDeleteError(null); setDeleteOpen(true); }}><Trash2 size={13} /> {t('删除空间')}</button></div>
             </div>
           )}
         </section>
@@ -727,18 +736,36 @@ export default function TeamSettings() {
 
       <Modal
         open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
+        onClose={() => { if (!deleting) { setDeleteOpen(false); setDeleteError(null); } }}
+        closeOnOverlay={!deleting}
         title={t('删除空间？')}
         description={t('此操作会删除空间及其内容。请确保已经下载备份。')}
         size="sm"
         footer={
           <>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDeleteOpen(false)}>{t('取消')}</button>
-            <button type="button" className="btn btn-danger btn-sm" onClick={deleteWorkspace}><Trash2 size={13} /> {t('删除空间')}</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setDeleteOpen(false); setDeleteError(null); }} disabled={deleting}>{t('取消')}</button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => void deleteWorkspace()}
+              disabled={deleting || deleteConfirmName.trim() !== (workspace?.name ?? '').trim()}
+            >
+              {deleting ? <span className="spinner" /> : <Trash2 size={13} />} {t('删除空间')}
+            </button>
           </>
         }
       >
-        <p style={{ fontSize: 13 }}>{workspace?.name}</p>
+        <div className="field">
+          <label htmlFor="workspace-delete-confirm">{t('输入空间名称“{name}”确认', { name: workspace?.name ?? '' })}</label>
+          <input
+            id="workspace-delete-confirm"
+            className="input"
+            value={deleteConfirmName}
+            onChange={(event) => setDeleteConfirmName(event.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        {deleteError && <div className="form-error" role="alert">{deleteError}</div>}
       </Modal>
 
       <Modal

@@ -7,6 +7,7 @@ import { getLocale, useT } from '../lib/i18n';
 import { LogoLockup } from '../components/Logo';
 import { Avatar } from '../components/Avatar';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
+import { ConfirmDialog } from '../components/Modal';
 import type { Invitation } from '@360note/shared';
 
 export default function InvitePage() {
@@ -21,6 +22,7 @@ export default function InvitePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const [confirmDecline, setConfirmDecline] = useState(false);
 
   useEffect(() => {
     if (status !== 'authenticated') {
@@ -45,7 +47,11 @@ export default function InvitePage() {
     try {
       const response = await api.post<{ workspaceId: string; workspaceName: string }>(`/api/invitations/${token}/accept`);
       await refresh();
-      localStorage.setItem('nh-workspace', response.workspaceId);
+      try {
+        localStorage.setItem('nh-workspace', response.workspaceId);
+      } catch {
+        /* storage may be unavailable */
+      }
       navigate('/app', { replace: true });
     } catch (error) {
       setError((error as Error).message);
@@ -79,7 +85,9 @@ export default function InvitePage() {
           </Link>
         </div>
 
-        {status !== 'authenticated' ? (
+        {status === 'loading' ? (
+          <div className="loading-row" style={{ marginTop: 24 }}><span className="spinner" /> {t('正在加载…')}</div>
+        ) : status !== 'authenticated' ? (
           <>
             <h1>
               {t('你被邀请加入')} {getLocale() === 'zh-CN' ? '360笔记' : '360note'}
@@ -127,7 +135,7 @@ export default function InvitePage() {
               {working ? <span className="spinner" /> : <Check size={15} />}
               {t('接受邀请')}
             </button>
-            <button type="button" className="btn btn-ghost btn-block" style={{ marginTop: 6 }} onClick={decline} disabled={working}>
+            <button type="button" className="btn btn-ghost btn-block" style={{ marginTop: 6 }} onClick={() => setConfirmDecline(true)} disabled={working}>
               {t('拒绝')}
             </button>
           </>
@@ -139,9 +147,21 @@ export default function InvitePage() {
           </>
         )}
         <div className="public-share-brand" style={{ marginTop: 24 }}>
-          <span style={{ fontWeight: 650, color: 'var(--text)' }}>360note.</span> {t('驱动')}
+          <span style={{ fontWeight: 650, color: 'var(--text)' }}>{getLocale() === 'zh-CN' ? '360笔记' : '360note'}.</span> {t('驱动')}
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmDecline}
+        onClose={() => setConfirmDecline(false)}
+        onConfirm={async () => {
+          await decline();
+          setConfirmDecline(false);
+        }}
+        title={t('拒绝这个邀请？')}
+        description={t('拒绝后需要邀请者重新发送邀请才能加入。')}
+        confirmLabel={t('拒绝邀请')}
+        danger
+      />
     </div>
   );
 }

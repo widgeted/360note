@@ -189,7 +189,7 @@ export default function TemplateSettings() {
                 onChange={(event) => setDraft({ ...draft, contentTemplate: event.target.value })}
                 maxLength={50_000}
                 style={{ height: 'auto', paddingTop: 8, paddingBottom: 8, fontFamily: 'var(--font-mono)', fontSize: 13 }}
-                placeholder={'# {{title}}\n\n## 参与人\n\n## 议题'}
+                placeholder={t('# {{title}}\n\n## 参与人\n\n## 议题')}
               />
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}>

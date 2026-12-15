@@ -23,7 +23,7 @@ const baseDatabaseUrl = process.env.DATABASE_URL;
 if (!baseDatabaseUrl) throw new Error('DATABASE_URL is required');
 const stamp = Date.now();
 const database = `note360_session_${stamp}`;
-const port = 8897;
+const port = 8898;
 const dataDir = `/tmp/opencode/session-data-${stamp}`;
 const dbUrl = new URL(baseDatabaseUrl);
 dbUrl.pathname = `/${database}`;

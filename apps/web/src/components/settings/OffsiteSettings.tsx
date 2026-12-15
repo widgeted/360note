@@ -117,13 +117,21 @@ export function OffsiteSettings({ mode = 'all' }: { mode?: 'all' | 'attachment' 
     }
   }, []);
 
+  async function reloadPage() {
+    setPageError(null);
+    await Promise.all([
+      api.get<{ offsite: OffsiteConfig }>('/api/admin/offsite').then((res) => setConfig(res.offsite)).catch((error: Error) => setPageError(error.message)),
+      api.get<{ attachmentStorage: AttachmentStorageConfig }>('/api/admin/attachment-storage').then((res) => setAttachmentConfig(res.attachmentStorage)).catch((error: Error) => setPageError(error.message)),
+      loadUsage(true),
+      loadObjects(),
+    ]);
+  }
+
   useEffect(() => {
     if (user?.role !== 'admin') return;
-    api.get<{ offsite: OffsiteConfig }>('/api/admin/offsite').then((res) => setConfig(res.offsite)).catch((error: Error) => setPageError(error.message));
-    api.get<{ attachmentStorage: AttachmentStorageConfig }>('/api/admin/attachment-storage').then((res) => setAttachmentConfig(res.attachmentStorage)).catch((error: Error) => setPageError(error.message));
-    void loadUsage(true);
-    void loadObjects();
-  }, [user?.role, loadUsage]);
+    void reloadPage();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.role]);
 
   useEffect(() => {
     if (!usage?.migration.running) {
@@ -351,7 +359,21 @@ export function OffsiteSettings({ mode = 'all' }: { mode?: 'all' | 'attachment' 
     });
   }
 
-  if (!config || !attachmentConfig) return null;
+  if (!config || !attachmentConfig) {
+    return (
+      <section className="settings-section">
+        <div className="settings-section-head">
+          <span className="settings-section-title"><Cloud size={13} style={{ display: 'inline', marginRight: 5 }} />{mode === 'attachment' ? t('附件存储') : mode === 'backup' ? t('备份对象存储') : t('异地备份与对象存储（S3 兼容）')}</span>
+          <span className="settings-section-desc">{t('实例管理员')}</span>
+        </div>
+        {pageError ? (
+          <LoadFailure message={pageError} onRetry={() => void reloadPage()} />
+        ) : (
+          <div className="loading-row"><span className="spinner" /> {t('加载中…')}</div>
+        )}
+      </section>
+    );
+  }
 
   const visibleObjects = objects.filter((object) => {
     const query = objectQuery.trim().toLowerCase();
@@ -364,7 +386,8 @@ export function OffsiteSettings({ mode = 'all' }: { mode?: 'all' | 'attachment' 
       ['key', 'kind', 'size', 'lastModified'],
       ...visibleObjects.map((object) => [object.key, object.kind, String(object.size), object.lastModified ?? '']),
     ];
-    const csv = rows.map((row) => row.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(',')).join('\n');
+    const escapeCell = (cell: string) => `"${(/^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell).replace(/"/g, '""')}"`;
+    const csv = rows.map((row) => row.map(escapeCell).join(',')).join('\n');
     const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -395,7 +418,7 @@ export function OffsiteSettings({ mode = 'all' }: { mode?: 'all' | 'attachment' 
         <span className="settings-section-title"><Cloud size={13} style={{ display: 'inline', marginRight: 5 }} />{mode === 'attachment' ? t('附件存储') : mode === 'backup' ? t('备份对象存储') : t('异地备份与对象存储（S3 兼容）')}</span>
         <span className="settings-section-desc">{t('实例管理员')}</span>
       </div>
-      {pageError && <LoadFailure message={pageError} onRetry={() => void loadUsage(true)} />}
+      {pageError && <LoadFailure message={pageError} onRetry={() => void reloadPage()} />}
       <div className="banner banner-info" style={{ marginBottom: 12 }}>
         <ShieldCheck size={15} />
         <div>{mode === 'attachment'
@@ -412,7 +435,7 @@ export function OffsiteSettings({ mode = 'all' }: { mode?: 'all' | 'attachment' 
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBackupEditing((value) => !value)}>
               {backupEditing ? t('收起连接设置') : t('编辑连接设置')}
             </button>
-            <button type="button" className={`switch ${config.enabled ? 'on' : ''}`} onClick={() => setConfig({ ...config, enabled: !config.enabled })} aria-label={t('启用备份副本')} />
+            <button type="button" role="switch" aria-checked={config.enabled} className={`switch ${config.enabled ? 'on' : ''}`} onClick={() => setConfig({ ...config, enabled: !config.enabled })} aria-label={t('启用备份副本')} />
           </div>
         </div>
         {backupEditing && (
@@ -447,6 +470,8 @@ export function OffsiteSettings({ mode = 'all' }: { mode?: 'all' | 'attachment' 
           <input type="checkbox" checked={config.forcePathStyle} onChange={(event) => setConfig({ ...config, forcePathStyle: event.target.checked })} />
           <span>{t('使用 Path-style 访问（MinIO 等通常需要）')}</span>
         </label>
+          </>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={saving || busy}>
             {saving ? <span className="spinner" /> : <Save size={13} />} {t('保存连接设置')}
@@ -464,8 +489,6 @@ export function OffsiteSettings({ mode = 'all' }: { mode?: 'all' | 'attachment' 
         <p className="setting-note" style={{ marginTop: 10 }}>
           {t('备份副本会复制到对象存储；工作区备份可在“对象存储文件”中校验并恢复为副本。整站备份请按运维手册恢复。')}
         </p>
-          </>
-        )}
       </div>}
 
       {mode !== 'backup' && <div className="setting-card" style={{ marginTop: 12 }}>

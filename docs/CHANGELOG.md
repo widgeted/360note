@@ -3,6 +3,37 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — 2026-12-15
+
+安全审计后的修复批次：源站防护、API 令牌边界、账户锁定、公开分享契约与前端一致性。
+
+### Security
+
+- **源站防护**：Nginx 生产模板与运行配置只允许 Cloudflare 网段与本机访问 443；改用 `set_real_ip_from` + `real_ip_header CF-Connecting-IP` 在 Cloudflare 来源时还原真实 IP，并移除无条件下信任该请求头的配置。生产实测直连源站 443 返回 403，经 Cloudflare 返回 200。
+- **API 令牌路径绕过**：令牌守卫拒绝原始路径含 `%` / `..` / `//` 的请求，并按解码后的路径校验允许前缀；`notes:write` 明确包含 `notes:read`，令牌创建时自动补齐；MCP/守卫/`hasScope` 一致。
+- **账户锁定**：锁定期内直接返回 429 且不延长锁定；过期自动清零；2FA 登录失败计入账户锁定；修改密码/邮箱、2FA 开关、恢复密钥轮换、删除账户等二次验证共享账户级失败计数。
+- **公开分享编辑边界**：公开 `edit` 分享修改标题不再触发工作区 Wiki 双向链接传播，不会改写其他笔记。
+- **公开分享 CSRF 契约**：`/api/public/share` 能力接口的评论/编辑/解锁不需要 `X-360note-CSRF`，与 AI 文档一致；其他 Cookie 接口仍强制。
+- **分享页 Bootstrap 防伪造**：改用 `script[type="application/json"][data-share-bootstrap]` 读取，不再使用可被 Markdown 正文伪造的 DOM id。
+- **邮箱验证码原子计数**、**文件/展示名 XSS 边界**、日志中的能力 token 脱敏、分享附件缓存策略、`applyShellOverrides` 函数型替换避免 `$&`/`$'` 破坏 HTML、文件夹移动事务化与恢复递归改 `UNION`、OCR 队列上限、导入 ZIP 流式读取与正文长度上限、`/s/:token` 与全站非静态路由限流等。
+- **生产默认值**：生产环境要求 `SESSION_SECRET` ≥ 32 字符且拒绝占位值；`360note.env.example` 默认 `REGISTRATION_MODE=invite`，补 `BOOTSTRAP_ADMIN_EMAIL` 与 `CHROMIUM_PATH` 示例。
+
+### Fixed
+
+- **发布阻塞**：`.gitignore` 放行构建依赖 `scripts/localize-manifest.mjs` 与 `scripts/indexnow.mjs`，干净克隆可构建。
+- **依赖高危**：升级 DOMPurify 3.5.1，移除未使用的 `@fastify/websocket`，通过 overrides 升级 minimatch/ws/glob；生产依赖审计 0 high/critical。
+- **虚假 SEO 文案**：公开文案移除“端到端加密”“订阅”等不实表述，并新增断言。
+- **前端错误处理**：收藏/置顶/删除/恢复/永久删除/清空回收站/批量操作统一捕获错误并 toast 返回布尔值；ConfirmDialog 自动管理 loading 并阻止重复点击/Esc 误关。
+- **交互一致性**：加密空间与普通空间删除统一要求输入空间名并显示错误；只读/回收站隐藏编辑、标签、附件删除、版本恢复、语音等入口；评论仅自己的可解决；分享过期显示徽标并禁用复制；SharePage 区分失效与网络错误并支持重试；Offsite/AdminAI 加载失败可重试、备份开关有保存按钮；导入向导进行中禁止关闭；主题跟随系统切换正确；语言切换保留路径（生产域名跳对应站点，本地原地切换）；外观宽度增加“标准”；剪藏校验目标空间；邀请页加载态与拒绝确认；注册登录链接保留 `next`；管理员审计全量 CSV 导出与下载备份确认；toast/开关/分段/页签补充 ARIA。
+- **样式与文档**：CSS 中小于 13px 的可见文字统一提升到 13px；DESIGN_SYSTEM token 表/衬线政策/面板宽度/响应式断点/账户菜单与实现对齐；README、ARCHITECTURE、OPERATIONS、FEATURES、QUALITY、AI_INTEGRATION、DEMO、ADR 与 `/llms.txt` 同步；旧 ADR-007 重编号为 ADR-013。
+- **CLI**：`version` 与 `logout --json` 现在输出 JSON。
+
+### Tests
+
+- 新增 `apps/server/src/auth-guard.test.ts`（令牌路径编码绕过、写令牌读权限、公开分享 CSRF 豁免、无效 Bearer 不豁免 CSRF）。
+- `npm run typecheck`、`npm test`（shared 18 / server 38 / web 18 / cli 5）、`npm run build` 通过；`npm audit --omit=dev --audit-level=high` 退出 0（6 moderate，均来自 cheerio→css-what 链）。
+- 生产 Nginx 实测：直连源站 443 返回 403，`https://360note.com/health` 与 `https://360biji.com/health` 返回 200。
+
 ## [0.4.1] — 2026-12-12
 
 把 AI 接入做成“复制粘贴就能用”，并让聊天型 AI 只靠分享链接也能读到全文。

@@ -508,6 +508,7 @@ function rpcError(id: JsonRpcId, code: number, message: string, data?: unknown) 
 }
 
 async function handleRpc(app: FastifyInstance, request: FastifyRequest, auth: AuthContext, rpc: JsonRpcRequest) {
+  if (!rpc || typeof rpc !== 'object') return rpcError(null, -32600, 'Invalid Request');
   const id = rpc.id ?? null;
   if (rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') {
     return rpcError(id, -32600, 'Invalid Request');
@@ -536,7 +537,8 @@ async function handleRpc(app: FastifyInstance, request: FastifyRequest, auth: Au
     if (!tool) return rpcError(id, -32602, `Unknown tool: ${name}`);
     const scope = requiredScope(tool);
     const scopes = auth.tokenScopes ?? [];
-    if (!scopes.includes('*') && !scopes.includes(scope)) {
+    const allowed = scopes.includes('*') || scopes.includes(scope) || (scope === 'notes:read' && scopes.includes('notes:write'));
+    if (!allowed) {
       return {
         jsonrpc: '2.0' as const,
         id,

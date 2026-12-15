@@ -265,7 +265,7 @@ export default function AccountSettings() {
       <section className="settings-section">
         <div className="settings-section-head">
           <span className="settings-section-title">{t('当前空间')}</span>
-          <span className="settings-section-desc">{workspace?.kind === 'team' ? t('团队空间') : t('个人空间')}</span>
+          <span className="settings-section-desc">{workspace?.kind === 'team' ? t('团队空间') : workspace?.kind === 'vault' ? t('加密空间') : t('个人空间')}</span>
         </div>
         <div className="setting-card">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

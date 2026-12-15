@@ -47,7 +47,7 @@ Fastify API (Node.js, TypeScript)
 | 附件 | 服务器 AES-256-GCM | 静止加密；分享/导出可控制 |
 | E2EE | v1 不提供 | 搜索/分享/AI/恢复需要服务端读正文；不假装提供 |
 | 备份 | 独立 `.3nb` + 恢复前备份 | 与同步解耦；可下载/上传/预览/恢复 |
-| 邮件 | 无 | 产品约束；邀请链接 + 应用内通知 + 恢复密钥 |
+| 邮件 | SMTP 事务邮件 | 注册/找回邮箱验证码、安全通知与团队邀请；不发送营销邮件 |
 
 ### 1.2 目录结构
 
@@ -67,7 +67,7 @@ Fastify API (Node.js, TypeScript)
 
 ## 2. 数据模型（PostgreSQL）
 
-迁移文件：`apps/server/src/migrations/001_init.sql`。
+迁移目录：`apps/server/src/migrations/`，从 `001_init.sql` 到 `019_session_adoption.sql`（以目录内最新编号为准）。
 
 ### 2.1 用户与认证
 
@@ -127,7 +127,7 @@ Fastify API (Node.js, TypeScript)
 | `share_links` | id, note_id, token_hash, token_cipher, permission(view/comment/edit), password_hash, expires_at, revoked_at, view_count, last_accessed_at | 分享链接 |
 | `comments` | id, note_id, user_id, guest_name, body, resolved, ip, created_at | 评论；公开访客评论记录 IP |
 
-分享 token：24 字节 CSPRNG base64url（192 bit）。只存 SHA-256 哈希用于查找；另以 AES-GCM 加密存一份，供笔记所有者再次复制链接。密码使用 scrypt；解锁后签发 2 小时 HMAC Token，写入 `nh_share_access` Cookie（Path=`/api/public`），用于后续 API/图片请求。
+分享 token：12 字节 CSPRNG base64url（96 bit，16 个字符）。只存 SHA-256 哈希用于查找；另以 AES-GCM 加密存一份，供笔记所有者再次复制链接。密码使用 scrypt；解锁后签发 2 小时 HMAC Token，写入 `nh_share_access` Cookie（Path=`/api/public`），用于后续 API/图片请求；非浏览器客户端也可在解锁响应中取得 `accessToken`，再以 `x-share-access` 请求头访问 `/s/:token` 与公开 API。
 
 ### 2.5 任务、备份、设置
 
@@ -290,7 +290,7 @@ ORDER BY rank DESC, is_pinned DESC, updated_at DESC
 
 `POST /api/notes/:id/shares`：
 - 校验 `note.canShare`（editor/admin/owner）；
-- 生成 24 字节 token；
+- 生成 12 字节 token；
 - 存 SHA-256 哈希 + AES-GCM 加密 token（用于再次复制）；
 - 密码 scrypt；过期时间；权限 view/comment/edit；
 - 返回 `https://360note.com/s/<token>`。
@@ -303,14 +303,15 @@ ORDER BY rank DESC, is_pinned DESC, updated_at DESC
   - 有权限：返回标题、正文（附件 URL 改写为公开路径）、附件、评论（comment/edit）、作者/工作区/发布时间；
   - 浏览量 +1。
 - 密码解锁：`POST /unlock`，scrypt 校验，签 2h HMAC token，写 Cookie。
-- 公开编辑：`PUT /api/public/shares/:token/note`，要求 edit + 有效 access；保存时把公开附件 URL 归一化回内部 URL；`baseVersion` 冲突返回 409。
-- 评论：`POST /api/public/shares/:token/comments`，guest_name 可选；通知笔记创建者。
+- 公开编辑：`PUT /api/public/shares/:token/note`，要求 edit + 有效 access；保存时把公开附件 URL 归一化回内部 URL；`baseVersion` 冲突返回 409。公开编辑不会触发工作区标题/双向链接传播，不会改写其他笔记。
+- 评论：`POST /api/public/shares/:token/comments`，guest_name 可选；通知笔记创建者。公开分享的 mutation 以 URL 能力 token（或 SameSite=Lax Cookie）认证，不要求 `X-360note-CSRF`。
+- 服务端渲染：`GET /s/:token` 输出完整正文，`?format=markdown` / `Accept: text/markdown` 输出 Markdown，`?format=json` 输出与公开 API 一致的 JSON；均设置 `noindex`。
 
 ### 7.3 安全
 
 - token 高熵 + 哈希存储；密码 scrypt；过期/撤销；限流。
 - 公开页不加载应用侧栏和敏感 API。
-- 分享页可能被索引；UI 明确警告。
+- 分享页默认 `noindex`（`X-Robots-Tag` + meta robots）；任何拿到链接的人都能直接访问，UI 明确提示不要在公开笔记中放隐私或密钥。
 - 分享创建/更新/撤销进审计日志。
 
 ---
