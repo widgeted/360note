@@ -34,6 +34,7 @@
 - `npm run build` + `npm run test:pwa` 通过（63 项预缓存含 offline.html/JS/CSS，无 index.html）。
 - 独立 PostgreSQL 16 实例：`npm run test:integration` 8 个脚本全 PASS（含 `quality-flows.mjs` 13 个 PASS）；隔离 API 上 `npm run test:e2e` 6 条全 PASS；`npm audit --omit=dev --audit-level=high` 退出 0（剩余 6 个 moderate 来自 cheerio→css-what，不降级；dev-only s3rver 告警已记录）。
 - CI：Node 22/26 矩阵 + `test:pwa`；`integration-e2e` job 使用 postgres:16 service 跑集成/E2E 并上传失败诊断产物。
+- 生产已部署 0.5.0（`aa0a6c2`）：部署前 `pg_dump` 备份到临时文件（校验后已删除）；重启自动应用迁移 020–022；`https://360note.com/health` 与 `https://360biji.com/health` 返回 200/version 0.5.0；`/sw.js`、`/offline.html`、`/version.json` 200 且 SW 含 63 项预缓存/offline.html；源站直连 443 仍返回 403；无测试数据写入生产。
 
 ### 已披露限制 / 后续
 
