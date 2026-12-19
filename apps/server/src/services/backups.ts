@@ -15,6 +15,7 @@ import {
   deleteBackupFile,
   readAttachment,
   readBackup,
+  openAttachmentDecryptStream,
   safeFilename,
   saveAttachmentFromFile,
   saveBackup,
@@ -323,11 +324,25 @@ export async function createBackupArchive(workspaceId: string, outputPath: strin
   const { workspace, document, attachmentRows } = await collectBackupDocument(workspaceId);
   const output = fsSync.createWriteStream(outputPath, { mode: 0o600, flags: 'wx' });
   const archive = createZipArchive();
+  let failed: Error | null = null;
+  const activeStreams = new Set<import('node:stream').Readable>();
+  const failAll = (error: unknown) => {
+    const next = error instanceof Error ? error : new Error(String(error));
+    if (!failed) failed = next;
+    for (const stream of activeStreams) stream.destroy(next);
+  };
   const finished = new Promise<void>((resolve, reject) => {
     output.on('close', () => resolve());
-    output.on('error', reject);
-    archive.on('error', reject);
+    output.on('error', (error) => {
+      failAll(error);
+      reject(error);
+    });
+    archive.on('error', (error) => {
+      failAll(error);
+      reject(error);
+    });
   });
+  void finished.catch(() => {});
   archive.pipe(output);
   try {
     archive.append(backupManifest(document), { name: 'manifest.json' });
@@ -337,8 +352,30 @@ export async function createBackupArchive(workspaceId: string, outputPath: strin
       const zipPath = `attachments/${attachment.sha256}.bin`;
       if (addedPaths.has(zipPath)) continue;
       try {
-        const data = await readAttachment(attachment.storage_key);
-        archive.append(data, { name: zipPath });
+        if (failed) throw failed;
+        // Stream-decrypt and append one attachment at a time. The old path
+        // read every attachment into a Buffer and queued all of them in the
+        // archive, so large workspaces could exhaust process memory.
+        const stream = await openAttachmentDecryptStream(attachment.storage_key);
+        activeStreams.add(stream);
+        try {
+          await new Promise<void>((resolve, reject) => {
+            let settled = false;
+            const finish = (error?: Error) => {
+              if (settled) return;
+              settled = true;
+              if (error) reject(error);
+              else resolve();
+            };
+            stream.once('error', (error) => finish(error instanceof Error ? error : new Error(String(error))));
+            stream.once('end', () => finish());
+            stream.once('close', () => finish());
+            archive.append(stream, { name: zipPath });
+          });
+        } finally {
+          activeStreams.delete(stream);
+          stream.destroy();
+        }
         addedPaths.add(zipPath);
       } catch (error) {
         throw new Error(`附件读取失败，备份未生成：${attachment.filename} (${(error as Error).message.slice(0, 120)})`);
@@ -352,6 +389,7 @@ export async function createBackupArchive(workspaceId: string, outputPath: strin
   } catch (error) {
     archive.abort();
     output.destroy();
+    await finished.catch(() => {});
     await fs.rm(outputPath, { force: true }).catch(() => {});
     throw error;
   }

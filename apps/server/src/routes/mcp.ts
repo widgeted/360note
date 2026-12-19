@@ -403,12 +403,13 @@ const tools: ToolDefinition[] = [
   defineTool(
     'create_share_link',
     'Create share link',
-    'Create a public share URL for a note. permission=view is read-only, comment allows guest comments, edit also allows Markdown edits. Returns the absolute URL and permission. Password requires at least 8 characters.',
+    'Create a public share URL for a note. permission=view is read-only, comment allows guest comments, edit also allows Markdown edits. Use snapshot=true (default false for API compatibility) to pin the current version; editable shares must stay live. Returns the absolute URL and permission. Password requires at least 8 characters.',
     z.object({
       noteId,
       permission: z.enum(['view', 'comment', 'edit']).optional().describe('Defaults to view.'),
       password: z.string().min(8).max(100).optional().describe('Optional share password.'),
       expiresAt: z.string().datetime().optional().describe('Optional ISO-8601 expiry time.'),
+      snapshot: z.boolean().optional().describe('Pin the current note version instead of showing later edits.'),
     }),
     false,
     async ({ auth, request }, args) => {
@@ -418,6 +419,7 @@ const tools: ToolDefinition[] = [
           permission: z.enum(['view', 'comment', 'edit']).optional(),
           password: z.string().min(8).max(100).optional(),
           expiresAt: z.string().datetime().optional(),
+          snapshot: z.boolean().optional(),
         })
         .parse(args);
       const share = await createShareLink({
@@ -426,6 +428,7 @@ const tools: ToolDefinition[] = [
         permission: parsed.permission ?? 'view',
         password: parsed.password,
         expiresAt: parsed.expiresAt ?? null,
+        snapshot: parsed.snapshot === true,
         ip: clientIp(request),
       });
       return {
@@ -435,6 +438,8 @@ const tools: ToolDefinition[] = [
         hasPassword: share.hasPassword,
         expiresAt: share.expiresAt,
         createdAt: share.createdAt,
+        snapshot: share.snapshot,
+        snapshotVersion: share.snapshotVersion,
       };
     },
   ),

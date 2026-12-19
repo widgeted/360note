@@ -71,7 +71,7 @@ const HELP = `360note CLI ${packageVersion()}
   360note note restore <note-id-or-url>
   360note search "关键词" --workspace <id> [--limit 20] [--json]
   360note upload <note-id> <file>
-  360note share <note-id> [--permission view|comment|edit] [--password ...] [--expires ISO8601]
+  360note share <note-id> [--permission view|comment|edit] [--password ...] [--expires ISO8601] [--snapshot]
   360note mcp
   360note version
 
@@ -292,11 +292,12 @@ async function cmdShare(args: ParsedArgs): Promise<void> {
   if (!['view', 'comment', 'edit'].includes(permission)) fail('--permission 只能是 view、comment 或 edit');
   const password = flag(args, 'password');
   if (password && password.length < 8) fail('--password 至少 8 个字符');
-  const response = await mcpTool<{ url: string; permission: string; hasPassword: boolean; expiresAt: string | null }>(config, 'create_share_link', {
+  const response = await mcpTool<{ url: string; permission: string; hasPassword: boolean; expiresAt: string | null; snapshot?: boolean }>(config, 'create_share_link', {
     noteId,
     permission,
     ...(password ? { password } : {}),
     ...(flag(args, 'expires') ? { expiresAt: flag(args, 'expires') } : {}),
+    ...(boolFlag(args, 'snapshot') ? { snapshot: true } : {}),
   });
   if (jsonOutput(args)) return printJson(response);
   console.log(response.url);

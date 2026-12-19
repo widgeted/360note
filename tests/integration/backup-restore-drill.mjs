@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import pg from 'pg';
 import assert from 'node:assert/strict';
+import { repoRoot, nodeBin, createTestDatabase, dropTestDatabase } from './test-db.mjs';
 
 const baseDatabaseUrl = process.env.DATABASE_URL;
 if (!baseDatabaseUrl) throw new Error('DATABASE_URL is required');
@@ -80,9 +81,9 @@ async function waitForJob(cookie, jobId) {
 }
 
 async function main() {
-  execFileSync('sudo', ['-u', 'postgres', 'createdb', '-O', 'note360', database]);
-  child = spawn('/opt/node22/bin/node', ['apps/server/dist/index.js'], {
-    cwd: '/opt/360note',
+  await createTestDatabase(baseDatabaseUrl, database);
+  child = spawn(nodeBin, ['apps/server/dist/index.js'], {
+    cwd: repoRoot,
     env: {
       ...process.env,
       DATABASE_URL: dbUrl.toString(),
@@ -91,7 +92,7 @@ async function main() {
       NODE_ENV: 'production',
       PUBLIC_ORIGIN: base,
       NOTE360_DATA_DIR: dataDir,
-      WEB_DIST: '/opt/360note/apps/web/dist',
+      WEB_DIST: repoRoot + '/apps/web/dist',
       NOTE360_ENV_FILE: '/tmp/opencode/nonexistent.env',
       SMTP_HOST: '',
       REGISTRATION_MODE: 'open',
@@ -291,7 +292,7 @@ main()
     }
     if (pool) await pool.end().catch(() => {});
     try {
-      execFileSync('sudo', ['-u', 'postgres', 'dropdb', '--if-exists', database]);
+      await dropTestDatabase(baseDatabaseUrl, database);
     } catch (error) {
       console.error('failed to drop drill database', error.message);
     }

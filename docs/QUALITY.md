@@ -64,11 +64,11 @@
 
 | 层级 | 工具 | 覆盖 |
 |---|---|---|
-| 类型检查 | `tsc --noEmit`（shared/server/web） | 全仓 |
-| 构建 | `npm run build` | Web PWA + API |
-| 单元 | Vitest | 密码/TOTP/Markdown/导入解析/ZIP 读取/SEO/认证守卫/会话续期等 |
-| API 集成 | 测试 PostgreSQL + 临时 API（`npm run test:integration`，需本机 PostgreSQL 与 root/createdb，未接入 CI） | 注册/登录、空间隔离、笔记、备份演练、加密空间、会话、MCP、分享/AI |
-| E2E | Playwright | 当前仅 `tests/e2e/core.spec.ts` 2 条（需 `E2E_EMAIL`/`E2E_PASSWORD`，默认打生产，不在 CI）；其余最低集尚未自动化 |
+| 类型检查 | `tsc --noEmit`（shared/server/web/cli；CI Node 22 与 Node 26 矩阵） | 全仓 |
+| 构建 | `npm run build` + `npm run test:pwa` | Web PWA + API；校验预缓存含 offline.html/哈希资源且不含 index.html |
+| 单元 | Vitest（shared 18 / server 39 / web 18 / cli 5） | 密码/TOTP/Markdown/导入解析/ZIP 读取/流式解密( v1/v2/篡改)/SEO/认证守卫/会话续期等；Node 26 Storage 冲突在 `vitest.setup.ts` 显式注入 jsdom Storage 后修复 |
+| API 集成 | PostgreSQL 临时库 + 独立 API 进程（`npm run test:integration`，CI `integration-e2e` job 使用 postgres:16 service） | 现有 8 个脚本 + `quality-flows.mjs`：注册/登录/锁定、角色隔离、冲突保存、附件、搜索原因/筛选/保存视图、批量移动/标签/部分失败、批量替换预览/生效/撤销/冲突、所选导出、快照/实时/密码分享与评论/分享管理、导入、整站导出、工作区备份下载、整站备份/流式演练、回收站恢复、加密空间、会话、MCP、CLI、分享 SSR/AI |
+| E2E | Playwright（CI 独立 API + 浏览器） | `tests/e2e/core.spec.ts` 6 条：桌面新建/保存/刷新/搜索、390px 移动端无溢出、保存视图恢复/删除、批量替换预览/应用/撤销、快照分享更新、PWA 离线重载读缓存。默认只允许本地/隔离 `E2E_BASE_URL`，指向 360note.com/360biji.com 会直接拒绝（需显式 `E2E_ALLOW_PRODUCTION=1`）；凭据可由 `E2E_DATABASE_URL` 自动在隔离库注册 |
 | 安全 smoke | 手动/脚本 | CSRF、越权、路径穿越、上传 MIME、限流、Cookie |
 | 登录态 smoke | Playwright + 生产/临时账号 | 登录、编辑器、2FA 重认证、移动设置 3 列、PWA SW；结束时注销测试会话 |
 | 备份演练 | 手动/脚本 | 创建→下载→预览→合并/替换→附件内容→验证（yauzl 流式） |
@@ -109,16 +109,16 @@
 - [ ] 暗色模式；减少动效；键盘 Tab/Enter/Esc/⌘K；200% 缩放。
 - [ ] 空状态；加载；错误；无网络；慢网络。
 
-### 2.3 E2E 最低通过集（发布门槛，规划；当前仅前 2 项由 `tests/e2e/core.spec.ts` 部分覆盖）
+### 2.3 E2E 最低通过集（发布门槛；CI 已覆盖标记项，其余仍为人工发布检查）
 
-- 登录 → 新建 → 输入 → 保存 → 刷新仍存在。
-- 搜索命中标题/正文/标签。
-- 分享只读页无登录打开；撤销后 404。
-- 回收站删除→恢复。
-- 备份→下载→上传→预览→合并恢复；替换恢复由 pre-restore 可回退。
-- 导入 ZIP → 预览 → 执行 → 笔记/附件出现。
+- [x] 登录 → 新建 → 输入 → 保存 → 刷新仍存在（CI E2E）。
+- [x] 搜索命中标题/正文/标签/附件原因与片段（集成 + E2E 搜索）；保存视图（E2E）。
+- [x] 分享只读页/快照/实时/密码解锁/评论/撤销（集成 + E2E 快照）。
+- [x] 回收站删除→恢复（集成）。
+- [x] 备份→下载→上传→预览→合并/替换恢复（现有 backup-restore-drill + quality-flows；pre-restore 检查保留）。
+- [x] 导入 Markdown/预览/执行（quality-flows；ZIP/其他格式见集成/手工清单）。
 - 2FA 开启 → 登录 → 关闭/恢复密钥。
-- 移动端新建→桌面可见（或同步状态明确）。
+- [x] 390px 移动端编辑器与控制按钮无横向溢出（E2E）；离线重载读缓存（E2E）。
 - 设置每个页面加载无 JS 错误。
 
 ---
@@ -208,6 +208,19 @@
 | 导入/OCR 资源耗尽 | 导入 ZIP 改用流式 `SafeZip`，导入正文限制 2,000,000 字符，上传 20 次/10 分钟；OCR 队列上限 200 | 代码审查 |
 | 生产默认密钥/占位符 | 生产要求 `SESSION_SECRET` ≥ 32 字符且拒绝占位值；`NODE_ENV=production` 未设置仍走开发默认值，部署必须设置 | `config.ts` 已加固 |
 | 构建脚本缺失/依赖高危 | `.gitignore` 放行 `scripts/localize-manifest.mjs`、`scripts/indexnow.mjs`；升级 dompurify，移除 `@fastify/websocket` | 干净克隆可构建；生产依赖审计 0 high |
+
+### 3.4.0b 2026-12-20 稳定性与日常体验审计记录
+
+| 项目 | 修复/验证 | 结果 |
+|---|---|---|
+| 大型工作区备份内存 | `createBackupArchive` 逐附件流式解密追加 ZIP；`decryptFile` 支持 v1/v2 流式认证；导出与整站备份演练/下载改流式；`OpenAttachmentDecryptStream` 本机/S3 统一 | 集成测试 `backup-restore-drill`、`quality-flows` 备份/整站演练通过；新增流式解密篡改/分片单测 |
+| 导入预览卡死 | `/api/import/upload` 在 `runJob` 前把 job 设为 running，导致 `claimJob` 永远返回 false；改为保持 queued | `quality-flows` Markdown 导入预览+执行通过 |
+| PWA 离线不一致 | 依赖 override 使 workbox glob 11 与 minimatch 11 不兼容，预缓存仅剩图标；调整 glob 为 14.0.9 并验证 | `sw.js` 预缓存 63 项（含 offline.html、JS/CSS）；`npm run test:pwa` 与 Playwright 断网重载通过 |
+| Node 26 测试失败 | Node 26 全局 Web Storage 占位遮蔽 jsdom 的 localStorage；`vitest.setup.ts` 注入 jsdom Storage，`testTimeout=20s` | Node 22 与 Node 26 下 `npm test` 18+39+18+5 全通过 |
+| 测试误打生产 | `playwright.config.ts` 默认 localhost，拒绝生产域名；E2E 通过隔离 DB 注入注册码，不依赖生产凭据 | 本地隔离 API+临时 PostgreSQL 6 条 E2E 全通过 |
+| 批量/整理/发布边界 | 新增保存视图、搜索命中原因/附件结果、批量移动/标签/导出、预览+24h 撤销的批量替换、评论/分享管理中心、快照分享（默认固定、手动更新） | `quality-flows.mjs` 13 项 + E2E 批量/视图/快照用例通过 |
+| 依赖告警 | 升级 vite 7.3.8（修复 critical dev 服务器漏洞）、terser 5.51.4；保留无安全修复的 cheerio→css-what 6 个 moderate 生产告警（降级 cheerio 0.22 是破坏性变更，不采纳）；s3rver 仅在手动对象存储测试使用，其 dev 告警已记录不进入生产镜像 | `npm audit --omit=dev --audit-level=high` 退出 0；完整 audit 剩余告警均为 dev-only s3rver 或上述 moderate 链 |
+| 文档/测试门禁 | CI 增加 Node 22/26 矩阵、`test:pwa`、PostgreSQL 服务上的 `test:integration`、隔离 API + Chromium E2E 与失败日志/产物 | workflow 更新，见 `.github/workflows/ci.yml` |
 
 ### 3.4.1 样式审计记录
 
@@ -490,7 +503,7 @@
 
 - `npm run typecheck`、`npm test`：**shared 17 / server 31 / web 18 / cli 5 全通过**；`npm run build` 成功。
 - 新集成 `tests/integration/share-ai.mjs`（临时数据库 + 独立 API 进程）**全 PASS**：
-  - `/s/:token` 无 JS HTML 含完整正文、`nh-share-bootstrap`、`<link rel=alternate>`、`X-Robots-Tag: noindex`；
+  - `/s/:token` 无 JS HTML 含完整正文、`script[data-share-bootstrap]`、`<link rel=alternate>`、`X-Robots-Tag: noindex`；
   - `?format=markdown` 返回 `text/markdown`，标题/正文/绝对附件 URL 正确，`ETag` 命中返回 304，`Accept: text/markdown` 协商成功；
   - `?format=json` 与公共 API 一致；
   - 编辑分享通过公开 API 更新后，Markdown 立即反映；

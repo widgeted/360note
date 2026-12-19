@@ -51,7 +51,7 @@ export default function TeamSettings() {
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [name, setName] = useState(workspace?.name ?? '');
   const [icon, setIcon] = useState(workspace?.icon ?? '📔');
-  const [color, setColor] = useState(workspace?.color ?? '#17865b');
+  const [color, setColor] = useState(workspace?.color ?? '#157a52');
   const [savingName, setSavingName] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'editor' | 'viewer'>('editor');
@@ -66,7 +66,7 @@ export default function TeamSettings() {
   const [createName, setCreateName] = useState('');
   const [createKind, setCreateKind] = useState<'personal' | 'team' | 'vault'>('team');
   const [createIcon, setCreateIcon] = useState('👥');
-  const [createColor, setCreateColor] = useState('#17865b');
+  const [createColor, setCreateColor] = useState('#157a52');
   const [createOpen, setCreateOpen] = useState(searchParams.get('create') === '1');
   const [creating, setCreating] = useState(false);
   const [vaultPassword, setVaultPassword] = useState('');
@@ -92,7 +92,7 @@ export default function TeamSettings() {
   useEffect(() => {
     setName(workspace?.name ?? '');
     setIcon(workspace?.icon ?? (workspace?.kind === 'team' ? '👥' : workspace?.kind === 'vault' ? '🔒' : '📔'));
-    setColor(workspace?.color ?? '#17865b');
+    setColor(workspace?.color ?? '#157a52');
     setLoadError(null);
     if (!workspaceId) return;
     if (workspace?.kind === 'vault') {
@@ -257,7 +257,7 @@ export default function TeamSettings() {
     setCreateName('');
     setCreateKind('team');
     setCreateIcon('👥');
-    setCreateColor('#17865b');
+    setCreateColor('#157a52');
     setVaultPassword('');
     setVaultPasswordConfirm('');
     if (searchParams.get('create') === '1') {
@@ -373,8 +373,8 @@ export default function TeamSettings() {
               <span
                 className="workspace-mark space-overview-mark"
                 style={{
-                  background: `${entry.color ?? '#17865b'}24`,
-                  borderColor: `${entry.color ?? '#17865b'}40`,
+                  background: `${entry.color ?? '#157a52'}24`,
+                  borderColor: `${entry.color ?? '#157a52'}40`,
                   color: entry.color ?? 'var(--blue)',
                 }}
               >
@@ -882,7 +882,7 @@ export default function TeamSettings() {
 }
 
 const WORKSPACE_ICONS = ['📔', '📚', '💡', '🧭', '🌿', '🚀', '🎯', '🗂️', '👥', '🧪', '🏠', '✍️'];
-const WORKSPACE_COLORS = ['#17865b', '#0f766e', '#4d7c0f', '#b45309', '#be123c', '#7c3aed', '#0e7490', '#475569'];
+const WORKSPACE_COLORS = ['#157a52', '#0f766e', '#4d7c0f', '#b45309', '#be123c', '#7c3aed', '#0e7490', '#475569'];
 
 function IdentityPicker({
   icon,

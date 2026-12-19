@@ -39,7 +39,7 @@ const SECTIONS = [
   { id: 'editor', icon: Keyboard, label: '编辑器', group: '个人' },
   { id: 'security', icon: ShieldCheck, label: '安全', group: '个人' },
   { id: 'data', icon: CloudDownload, label: '数据与备份', short: '数据', group: '数据' },
-  { id: 'comments', icon: MessageCircle, label: '评论管理', short: '评论', group: '数据' },
+  { id: 'comments', icon: MessageCircle, label: '评论与分享', short: '评论与分享', group: '数据' },
   { id: 'templates', icon: LayoutTemplate, label: '模板', group: '数据' },
   { id: 'team', icon: Boxes, label: '空间', short: '空间', group: '数据' },
   { id: 'api', icon: Code2, label: 'API 与集成', short: 'API', group: '数据' },

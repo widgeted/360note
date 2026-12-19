@@ -61,7 +61,7 @@ export default defineConfig({
         name: '360note · 360笔记',
         short_name: '360note',
         description: '360note / 360笔记 — a calm, local-first notebook for ideas and knowledge.',
-        theme_color: '#17865b',
+        theme_color: '#157a52',
         background_color: '#F8F6F1',
         id: '/',
         lang: 'zh-CN',

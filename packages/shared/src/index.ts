@@ -9,9 +9,10 @@ export * from './seo.js';
 export type Role = 'owner' | 'admin' | 'editor' | 'viewer';
 export type WorkspaceKind = 'personal' | 'team' | 'vault';
 export type SharePermission = 'view' | 'comment' | 'edit';
+export type SearchMatchReason = 'title' | 'content' | 'tag' | 'attachment' | 'fulltext';
 export type ExportFormat = 'md' | 'html' | 'pdf' | 'json';
 export type ThemePreference = 'system' | 'light' | 'dark';
-export type NoteSort = 'updated' | 'created' | 'title' | 'opened';
+export type NoteSort = 'updated' | 'created' | 'title' | 'opened' | 'relevance';
 export type NoteFilter = 'all' | 'recent' | 'favorites' | 'trash' | 'folder' | 'tag' | 'shared';
 
 export interface User {
@@ -138,6 +139,8 @@ export interface NoteSummary {
   tags: TagRef[];
   attachmentCount?: number;
   snippet?: string | null;
+  matchReasons?: SearchMatchReason[];
+  matchedAttachments?: string[];
 }
 
 export interface TagRef {
@@ -187,6 +190,8 @@ export interface Backlink {
 export interface ShareLink {
   id: string;
   noteId: string;
+  noteTitle?: string;
+  workspaceName?: string;
   token?: string;
   url?: string;
   permission: SharePermission;
@@ -196,6 +201,9 @@ export interface ShareLink {
   revokedAt: string | null;
   viewCount: number;
   lastAccessedAt: string | null;
+  snapshot?: boolean;
+  snapshotVersion?: number | null;
+  snapshotUpdatedAt?: string | null;
 }
 
 export interface Comment {
@@ -230,6 +238,8 @@ export interface PublicShare {
   comments?: Comment[];
   authorName: string;
   publishedAt: string;
+  snapshot?: boolean;
+  snapshotVersion?: number | null;
 }
 
 export interface Notification {
@@ -288,6 +298,64 @@ export interface JobInfo {
   updatedAt: string;
 }
 
+export interface SavedView {
+  id: string;
+  workspaceId: string;
+  name: string;
+  query: string;
+  filter: Exclude<NoteFilter, 'trash' | 'shared'>;
+  folderId: string | null;
+  tagId: string | null;
+  sort: NoteSort;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BatchReplacePreviewItem {
+  noteId: string;
+  title: string;
+  version: number;
+  titleCount: number;
+  contentCount: number;
+  total: number;
+  before: string;
+  after: string;
+}
+
+export interface BatchReplacePreview {
+  items: BatchReplacePreviewItem[];
+  totalMatches: number;
+  totalNotes: number;
+  skipped: Array<{ noteId: string; title?: string; reason: string }>;
+}
+
+export interface BatchReplaceResult {
+  undoId: string | null;
+  applied: Array<{ noteId: string; title: string; version: number; matches: number }>;
+  skipped: Array<{ noteId: string; title?: string; reason: string }>;
+  totalMatches: number;
+}
+
+export interface ManagedShare {
+  id: string;
+  noteId: string;
+  noteTitle: string;
+  workspaceId: string;
+  workspaceName: string;
+  url: string;
+  permission: SharePermission;
+  hasPassword: boolean;
+  expiresAt: string | null;
+  createdAt: string;
+  revokedAt: string | null;
+  viewCount: number;
+  lastAccessedAt: string | null;
+  status: 'active' | 'expired' | 'revoked';
+  snapshot: boolean;
+  snapshotVersion: number | null;
+  canManage: boolean;
+}
+
 export interface SearchResponse {
   notes: NoteSummary[];
   attachments: Array<{
@@ -336,7 +404,7 @@ export interface HealthResponse {
 }
 
 export const APP_NAME = '360note';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.5.0';
 export const SUPPORTED_LOCALES = ['zh-CN', 'en'] as const;
 export type Locale = (typeof SUPPORTED_LOCALES)[number];
 

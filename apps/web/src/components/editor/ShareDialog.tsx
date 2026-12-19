@@ -23,7 +23,7 @@ import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 import { copyText, formatFullDate } from '../../lib/utils';
 import { cn } from '../../lib/utils';
-import { Modal } from '../Modal';
+import { ConfirmDialog, Modal } from '../Modal';
 import { toast } from '../../stores/toast';
 
 export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean; onClose: () => void }) {
@@ -41,6 +41,9 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
   const [copied, setCopied] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState(true);
+  const [refreshTarget, setRefreshTarget] = useState<ShareLink | null>(null);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -50,6 +53,8 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
     setExpiry('never');
     setCustomDate('');
     setAdvanced(false);
+    setSnapshot(true);
+    setRefreshTarget(null);
     setRevokeId(null);
     setLoadError(null);
     setLoading(true);
@@ -72,10 +77,18 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
         permission,
         password: password.trim() || undefined,
         expiresAt,
+        snapshot: permission === 'edit' ? false : snapshot,
       });
       setShares((current) => [response.share, ...current]);
       setNewShare(response.share);
-      toast('success', t('分享链接已创建'), t('访客看到的是笔记的最新版本；之后编辑会立即反映到分享页。'));
+      window.dispatchEvent(new Event('nh:shares-changed'));
+      toast(
+        'success',
+        t('分享链接已创建'),
+        response.share.snapshot
+          ? t('这是固定快照：之后编辑不会自动公开，可在下方手动更新快照。')
+          : t('这是实时分享：之后保存会立即反映到公开页。'),
+      );
     } catch (error) {
       toast('error', t('创建分享失败'), (error as Error).message);
     } finally {
@@ -98,6 +111,7 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
     try {
       await api.delete(`/api/shares/${id}`);
       setShares((current) => current.map((share) => (share.id === id ? { ...share, revokedAt: new Date().toISOString() } : share)));
+      window.dispatchEvent(new Event('nh:shares-changed'));
       toast('success', t('分享链接已撤销'));
     } catch (error) {
       toast('error', t('操作失败'), (error as Error).message);
@@ -110,9 +124,31 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
     try {
       await api.delete(`/api/shares/${id}/permanent`);
       setShares((current) => current.filter((share) => share.id !== id));
+      window.dispatchEvent(new Event('nh:shares-changed'));
       toast('success', t('已删除撤销记录'));
     } catch (error) {
       toast('error', t('删除失败'), (error as Error).message);
+    }
+  }
+
+  async function refreshSnapshot() {
+    if (!refreshTarget) return;
+    const id = refreshTarget.id;
+    setRefreshingId(id);
+    try {
+      await api.patch(`/api/shares/${id}`, { refreshSnapshot: true });
+      setShares((current) => current.map((share) => (
+        share.id === id
+          ? { ...share, snapshot: true, snapshotVersion: note.version, snapshotUpdatedAt: new Date().toISOString() }
+          : share
+      )));
+      setRefreshTarget(null);
+      window.dispatchEvent(new Event('nh:shares-changed'));
+      toast('success', t('分享快照已更新为当前版本'));
+    } catch (error) {
+      toast('error', t('更新快照失败'), (error as Error).message);
+    } finally {
+      setRefreshingId(null);
     }
   }
 
@@ -121,6 +157,7 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
   const customExpiryValid = expiry !== 'custom' || Boolean(customDate && new Date(customDate).getTime() > Date.now());
 
   return (
+    <>
     <Modal
       open={open}
       onClose={onClose}
@@ -159,7 +196,11 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
                 role="radio"
                 aria-checked={permission === option.value}
                 className={`share-permission-option ${permission === option.value ? 'selected' : ''}`}
-                onClick={() => setPermission(option.value)}
+                onClick={() => {
+                  setPermission(option.value);
+                  if (option.value === 'edit') setSnapshot(false);
+                  else if (permission === 'edit') setSnapshot(true);
+                }}
               >
                 <span className="share-permission-radio" />
                 <span style={{ color: 'var(--text-tertiary)', marginTop: 1 }}>{option.icon}</span>
@@ -169,6 +210,27 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
                 </span>
               </button>
             ))}
+          </div>
+
+          <div style={{ marginTop: 10 }}>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={permission === 'edit' ? false : snapshot}
+                disabled={permission === 'edit'}
+                onChange={(event) => setSnapshot(event.target.checked)}
+              />
+              <span>
+                <strong style={{ color: 'var(--text-soft)' }}>{t('固定为发布快照（推荐）')}</strong>
+                <span className="field-hint" style={{ display: 'block' }}>
+                  {permission === 'edit'
+                    ? t('可编辑分享必须实时显示最新内容，不能使用固定快照。')
+                    : snapshot
+                      ? t('分享页固定为当前版本 v{version}；之后编辑笔记不会自动公开，需在下方手动更新快照。', { version: note.version })
+                      : t('分享页始终显示最新版本；之后对笔记的保存会立即反映在公开页。')}
+                </span>
+              </span>
+            </label>
           </div>
 
           <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 10, paddingLeft: 0 }} onClick={() => setAdvanced((value) => !value)}>
@@ -235,6 +297,11 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
                   {copied === newShare.id ? t('已复制') : t('复制')}
                 </button>
               </div>
+              <div className="setting-note" style={{ marginTop: 6 }}>
+                {newShare.snapshot
+                  ? <><span className="badge badge-violet">{t('固定快照{v}', { v: newShare.snapshotVersion ? ` v${newShare.snapshotVersion}` : '' })}</span> {t('之后编辑不会自动公开，可在下方手动更新快照。')}</>
+                  : <><span className="badge badge-gray">{t('实时最新')}</span> {t('每次保存都会立即反映到公开页。')}</>}
+              </div>
               {newShare.hasPassword && <div className="setting-note" style={{ marginTop: 6 }}><LockKeyhole size={11} /> {t('访问者需要输入密码。密码不会显示在链接中。')}</div>}
             </div>
           )}
@@ -276,6 +343,16 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
                             <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copy(share)} disabled={expired}>
                               {copied === share.id ? <Check size={13} /> : <Copy size={13} />} {copied === share.id ? t('已复制') : t('复制')}
                             </button>
+                            {!share.snapshot && (
+                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefreshTarget(share)} disabled={refreshingId === share.id}>
+                                {t('固定为快照')}
+                              </button>
+                            )}
+                            {share.snapshot && (
+                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefreshTarget(share)} disabled={refreshingId === share.id || expired}>
+                                {refreshingId === share.id ? <span className="spinner" /> : null} {t('更新快照')}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className={`btn btn-sm ${revokeId === share.id ? 'btn-danger' : 'btn-ghost'}`}
@@ -302,6 +379,9 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
                         {share.hasPassword && <span className="share-item-note"><LockKeyhole size={12} />{t('需要密码')}</span>}
                         {share.revokedAt && <span className="badge">{t('已撤销')}</span>}
                         {!share.revokedAt && expired && <span className="badge badge-red">{t('已过期')}</span>}
+                        {share.snapshot
+                          ? <span className="badge badge-violet">{t('固定快照{v}', { v: share.snapshotVersion ? ` v${share.snapshotVersion}` : '' })}</span>
+                          : <span className="badge badge-gray">{t('实时最新')}</span>}
                         <span><CalendarDays size={13} />{t('创建于 {date}', { date: formatFullDate(share.createdAt) })}</span>
                         <span><Clock3 size={13} />{share.expiresAt ? t('到期于 {date}', { date: formatFullDate(share.expiresAt) }) : t('永不过期')}</span>
                         <span><Eye size={13} />{t('浏览 {n}', { n: share.viewCount })}</span>
@@ -315,10 +395,21 @@ export function ShareDialog({ note, open, onClose }: { note: Note; open: boolean
           </div>
           <div className="banner banner-warning" style={{ marginTop: 18 }}>
             <ShieldAlert size={15} />
-            <div>{t('任何拿到链接的人都能访问分享页（页面不会被搜索引擎索引）。请勿在公开笔记中放入密码、密钥或个人隐私。')}</div>
+            <div>{t('任何拿到链接的人都能访问分享页（页面不会被搜索引擎索引）。固定快照不会随原笔记变化；实时最新会立即反映后续编辑。请勿在公开笔记中放入密码、密钥或个人隐私。')}</div>
           </div>
         </>
       )}
     </Modal>
+    <ConfirmDialog
+      open={Boolean(refreshTarget)}
+      onClose={() => { if (!refreshingId) setRefreshTarget(null); }}
+      onConfirm={() => void refreshSnapshot()}
+      title={refreshTarget?.snapshot ? t('更新分享快照？') : t('固定为快照？')}
+      description={refreshTarget?.snapshot
+        ? t('公开页面将替换为笔记当前版本 v{version}。之后对笔记的修改不会自动公开，直到再次更新快照。', { version: note.version })
+        : t('公开页面将固定为笔记当前版本 v{version}，以后对笔记的修改不会自动公开。', { version: note.version })}
+      confirmLabel={refreshTarget?.snapshot ? t('更新快照') : t('固定为快照')}
+    />
+    </>
   );
 }

@@ -122,7 +122,7 @@ export default function InvitePage() {
                 marginTop: 18,
               }}
             >
-              <Avatar name={invitation.workspaceName ?? 'N'} color="#17865b" size="lg" />
+              <Avatar name={invitation.workspaceName ?? 'N'} color="#157a52" size="lg" />
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 620, fontSize: 13, color: 'var(--text)' }}>{invitation.workspaceName}</div>
                 <div style={{ fontSize: 13, color: 'var(--text-tertiary)', marginTop: 2 }}>

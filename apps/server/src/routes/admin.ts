@@ -12,9 +12,9 @@ import { getOffsiteConfig, offsitePublicConfig, saveOffsiteConfig, testOffsite }
 import { revokeAllApiTokens } from '../services/sessions.js';
 import { getNoteForUser } from '../services/notes.js';
 import { attachmentStoragePublicConfig, getObject, getAttachmentStorageConfig, listObjectEntries, saveAttachmentStorageConfig, setAttachmentStorageTestResult, testObjectStorage } from '../lib/object-storage.js';
-import { readBackup } from '../lib/storage.js';
+import { openBackupDecryptStream } from '../lib/storage.js';
 import { decryptString, sha256 } from '../lib/crypto.js';
-import { createInstanceBackup, deleteInstanceBackup, downloadInstanceBackup, getInstanceBackupSettings, listInstanceBackups, runInstanceRestoreDrill, saveInstanceBackupSettings, uploadInstanceBackupToOffsite } from '../services/instance-backups.js';
+import { createInstanceBackup, deleteInstanceBackup, downloadInstanceBackupStream, getInstanceBackupSettings, listInstanceBackups, runInstanceRestoreDrill, saveInstanceBackupSettings, uploadInstanceBackupToOffsite } from '../services/instance-backups.js';
 import { restoreOffsiteWorkspaceBackup, verifyOffsiteObject } from '../services/offsite-objects.js';
 import { createJob, runJob } from '../lib/jobs.js';
 import { attachmentMigrationRunning, cleanupLocalAttachmentCopies, getAttachmentStorageUsage, getLocalAttachmentUsage, startDisableAttachments, startEnableAttachments } from '../services/attachment-storage.js';
@@ -274,12 +274,12 @@ export default async function adminRoutes(app: FastifyInstance) {
       [sha256(token)],
     );
     if (!row || row.expires_at < new Date()) throw errors.notFound('下载链接不存在或已过期');
-    const data = await readBackup(row.filename);
+    const stream = await openBackupDecryptStream(row.filename);
     return reply
       .header('Content-Type', 'application/zip')
       .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(row.filename.replace(/\.(nhbackup|3nb)$/, '.3nb'))}`)
       .header('Cache-Control', 'no-store')
-      .send(data);
+      .send(stream);
   });
 
   app.get('/api/admin/shares', async (request) => {
@@ -463,13 +463,13 @@ export default async function adminRoutes(app: FastifyInstance) {
     }
     const row = await one<{ filename: string }>('SELECT filename FROM instance_backups WHERE id = $1', [id]);
     if (!row) throw errors.notFound('实例备份不存在');
-    const data = await downloadInstanceBackup(row.filename);
+    const stream = await downloadInstanceBackupStream(row.filename);
     await audit({ actorId: auth.user.id, action: 'admin.instance_backup.download', targetType: 'instance_backup', targetId: id, ip: clientIp(request) });
     return reply
       .header('Content-Type', 'application/zip')
       .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(row.filename)}`)
       .header('Cache-Control', 'no-store')
-      .send(data);
+      .send(stream);
   });
 
   app.delete('/api/admin/instance-backups/:id', async (request) => {

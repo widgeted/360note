@@ -6,6 +6,7 @@ import { useT } from '../lib/i18n';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { hasPendingLocalData } from '../lib/offline';
 import { AuthLayout } from './AuthLayout';
+import { ConfirmDialog } from '../components/Modal';
 
 export default function LoginPage() {
   const t = useT();
@@ -22,6 +23,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState('');
+  const [confirmSwitch, setConfirmSwitch] = useState(false);
 
   const nextParam = params.get('next');
   const next = nextParam && nextParam.startsWith('/') && !nextParam.startsWith('//') && !nextParam.includes('\\') ? nextParam : '/app';
@@ -37,9 +39,13 @@ export default function LoginPage() {
       /* storage can be unavailable */
     }
     if (!sameCachedAccount && await hasPendingLocalData()) {
-      const proceed = window.confirm(t('本机还有未同步的离线修改或草稿。继续登录其他账号会清除这些数据，且无法恢复。建议先回到原账号完成同步或导出。确定继续？'));
-      if (!proceed) return;
+      setConfirmSwitch(true);
+      return;
     }
+    await performLogin();
+  }
+
+  async function performLogin() {
     setLoading(true);
     try {
       const result = await login(email, password);
@@ -69,8 +75,24 @@ export default function LoginPage() {
     }
   }
 
+  const localDataConfirm = (
+    <ConfirmDialog
+      open={confirmSwitch}
+      onClose={() => setConfirmSwitch(false)}
+      onConfirm={async () => {
+        setConfirmSwitch(false);
+        await performLogin();
+      }}
+      title={t('切换账号会清除本机草稿')}
+      description={t('本机还有未同步的离线修改或草稿。继续登录其他账号会清除这些数据，且无法恢复。建议先回到原账号完成同步或导出。确定继续？')}
+      confirmLabel={t('继续登录')}
+      danger
+    />
+  );
+
   if (challenge) {
     return (
+      <>
       <AuthLayout>
         <button
           type="button"
@@ -125,10 +147,13 @@ export default function LoginPage() {
           </button>
         </p>
       </AuthLayout>
+      {localDataConfirm}
+    </>
     );
   }
 
   return (
+    <>
     <AuthLayout>
       <h1 className="auth-heading">{t('欢迎回来')}</h1>
       <p className="auth-sub">{t('继续你上次停下的地方。')}</p>
@@ -202,5 +227,7 @@ export default function LoginPage() {
         <Link to="/terms">{t('服务条款')}</Link> {t('和')} <Link to="/privacy">{t('隐私政策')}</Link>。
       </p>
     </AuthLayout>
+    {localDataConfirm}
+    </>
   );
 }

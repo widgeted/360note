@@ -86,16 +86,21 @@ export default async function commentRoutes(app: FastifyInstance) {
     const auth = requireAuth(request);
     const params = parse(
       z.object({
+        status: z.enum(['all', 'open', 'resolved']).default('all'),
         limit: z.coerce.number().int().min(1).max(200).default(50),
         offset: z.coerce.number().int().min(0).default(0),
       }),
       request.query,
     );
     const where = `n.deleted_at IS NULL AND (n.created_by = $1 OR c.user_id = $1)`;
-    const totalRow = await one<{ count: string }>(
-      `SELECT count(*)::text AS count FROM comments c JOIN notes n ON n.id = c.note_id WHERE ${where}`,
+    const countsRow = await one<{ total: string; open: string; resolved: string }>(
+      `SELECT count(*)::text AS total,
+         count(*) FILTER (WHERE c.resolved = false)::text AS open,
+         count(*) FILTER (WHERE c.resolved = true)::text AS resolved
+       FROM comments c JOIN notes n ON n.id = c.note_id WHERE ${where}`,
       [auth.user.id],
     );
+    const statusFilter = params.status === 'open' ? 'AND c.resolved = false' : params.status === 'resolved' ? 'AND c.resolved = true' : '';
     const rows = await many<{
       id: string;
       note_id: string;
@@ -108,28 +113,41 @@ export default async function commentRoutes(app: FastifyInstance) {
       display_name: string | null;
       note_title: string;
       note_created_by: string;
+      workspace_id: string;
+      workspace_name: string;
     }>(
       `SELECT c.id, c.note_id, c.user_id, c.guest_name, c.body, c.resolved, c.created_at, c.updated_at,
-        u.display_name, n.title AS note_title, n.created_by AS note_created_by
+        u.display_name, n.title AS note_title, n.created_by AS note_created_by,
+        n.workspace_id, w.name AS workspace_name
        FROM comments c
        JOIN notes n ON n.id = c.note_id
+       JOIN workspaces w ON w.id = n.workspace_id
        LEFT JOIN users u ON u.id = c.user_id
-       WHERE ${where}
-       ORDER BY c.created_at DESC LIMIT $2 OFFSET $3`,
+       WHERE ${where} ${statusFilter}
+       ORDER BY c.resolved ASC, c.created_at DESC LIMIT $2 OFFSET $3`,
       [auth.user.id, params.limit, params.offset],
     );
+    const total = Number(countsRow?.total ?? 0);
     return {
-      total: Number(totalRow?.count ?? 0),
+      total,
+      counts: {
+        all: total,
+        open: Number(countsRow?.open ?? 0),
+        resolved: Number(countsRow?.resolved ?? 0),
+      },
       comments: rows.map((row) => ({
         id: row.id,
         noteId: row.note_id,
         noteTitle: row.note_title,
+        workspaceId: row.workspace_id,
+        workspaceName: row.workspace_name,
         authorId: row.user_id,
         authorName: row.display_name ?? row.guest_name ?? '访客',
         isGuest: !row.user_id,
         body: row.body,
         resolved: row.resolved,
         canDelete: row.user_id === auth.user.id || (row.user_id === null && row.note_created_by === auth.user.id),
+        canResolve: row.user_id === auth.user.id || row.note_created_by === auth.user.id,
         createdAt: row.created_at.toISOString(),
         updatedAt: row.updated_at.toISOString(),
       })),
@@ -141,9 +159,12 @@ export default async function commentRoutes(app: FastifyInstance) {
     const { id } = parse(z.object({ id: z.string().uuid() }), request.params);
     const comment = await one<{ user_id: string | null; note_id: string }>('SELECT user_id, note_id FROM comments WHERE id = $1', [id]);
     if (!comment) throw errors.notFound('评论不存在');
-    await getNoteForUser(comment.note_id, auth.user.id);
-    if (comment.user_id !== auth.user.id) throw errors.forbidden('只能编辑自己的评论');
+    const { note } = await getNoteForUser(comment.note_id, auth.user.id);
+    const isAuthor = comment.user_id === auth.user.id;
+    const isNoteAuthor = note.createdBy === auth.user.id;
+    if (!isAuthor && !isNoteAuthor) throw errors.forbidden('只能编辑自己的评论，或由笔记作者标记解决状态');
     const body = parse(z.object({ body: z.string().trim().min(1).max(5000).optional(), resolved: z.boolean().optional() }), request.body);
+    if (body.body !== undefined && !isAuthor) throw errors.forbidden('只能编辑自己的评论内容');
     const row = await one<{ id: string; body: string; resolved: boolean; updated_at: Date }>(
       `UPDATE comments SET body = COALESCE($2, body), resolved = COALESCE($3, resolved), updated_at = now()
        WHERE id = $1 RETURNING id, body, resolved, updated_at`,

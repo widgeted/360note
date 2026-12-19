@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Folder, Note, NoteSummary, Tag } from '@360note/shared';
+import type { Folder, Note, NoteSummary, SavedView, Tag } from '@360note/shared';
 import { api, ApiError, isNetworkError, isServiceUnavailable } from '../lib/api';
 import {
   cacheNote,
@@ -28,7 +28,7 @@ import { mergeText } from '../lib/merge';
 import { broadcastNoteSaved } from '../lib/sync';
 
 export type NoteFilter = 'all' | 'recent' | 'favorites' | 'trash' | 'folder' | 'tag';
-export type NoteSort = 'updated' | 'created' | 'title' | 'opened';
+export type NoteSort = 'updated' | 'created' | 'title' | 'opened' | 'relevance';
 export type SyncState = 'idle' | 'saving' | 'saved' | 'offline' | 'error';
 export type ContextTab = 'info' | 'backlinks' | 'comments' | 'history';
 
@@ -50,6 +50,11 @@ interface AppState {
   tagId: string | null;
   query: string;
   sort: NoteSort;
+  views: SavedView[];
+  activeViewId: string | null;
+  searchAttachments: Array<{ id: string; noteId: string; noteTitle: string; filename: string; mime: string }>;
+  searchTookMs: number | null;
+  lastReplaceUndo: { id: string; summary: Record<string, unknown>; createdAt: string; expiresAt: string } | null;
   offline: boolean;
   syncState: SyncState;
   syncMessage: string | null;
@@ -79,6 +84,12 @@ interface AppState {
   setFilter: (filter: NoteFilter, opts?: { folderId?: string | null; tagId?: string | null }) => Promise<void>;
   setQuery: (query: string) => void;
   setSort: (sort: NoteSort) => void;
+  refreshViews: () => Promise<void>;
+  saveView: (name: string) => Promise<SavedView | null>;
+  applyView: (view: SavedView) => Promise<void>;
+  deleteView: (id: string) => Promise<boolean>;
+  refreshLatestReplaceUndo: () => Promise<void>;
+  undoBatchReplace: (id?: string) => Promise<boolean>;
   openNote: (noteId: string, options?: { silent?: boolean }) => Promise<void>;
   reloadNote: () => Promise<void>;
   closeNote: () => void;
@@ -92,7 +103,11 @@ interface AppState {
   restoreNote: (noteId: string) => Promise<boolean>;
   deletePermanently: (noteId: string) => Promise<boolean>;
   emptyTrash: () => Promise<boolean>;
-  batchAction: (action: 'trash' | 'restore' | 'delete' | 'favorite' | 'unfavorite' | 'pin' | 'unpin', ids: string[]) => Promise<boolean>;
+  batchAction: (
+    action: 'trash' | 'restore' | 'delete' | 'favorite' | 'unfavorite' | 'pin' | 'unpin' | 'move' | 'tag' | 'untag',
+    ids: string[],
+    options?: { folderId?: string | null; tagId?: string },
+  ) => Promise<boolean>;
   duplicateNote: (noteId?: string) => Promise<Note | null>;
   restoreVersion: (versionId: number) => Promise<Note | null>;
   flushOutbox: () => Promise<void>;
@@ -226,6 +241,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   tagId: null,
   query: '',
   sort: 'updated',
+  views: [],
+  activeViewId: null,
+  searchAttachments: [],
+  searchTookMs: null,
+  lastReplaceUndo: null,
   offline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
   syncState: 'idle',
   syncMessage: null,
@@ -260,6 +280,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         tagId: null,
         query: '',
         sort: 'updated',
+        views: [],
+        activeViewId: null,
+        searchAttachments: [],
+        searchTookMs: null,
+        lastReplaceUndo: null,
         syncState: 'idle',
         syncMessage: null,
       });
@@ -286,6 +311,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const outbox = await readOutbox();
     set({ pendingCount: outbox.filter((item) => !item.failedAt).length, failedOutboxCount: outbox.filter((item) => item.failedAt).length });
+    if (!vault) {
+      void get().refreshViews();
+      void get().refreshLatestReplaceUndo();
+    }
     try {
       const [foldersResponse, tagsResponse, notesResponse] = await Promise.all([
         api.get<{ folders: Folder[] }>(`/api/folders?workspaceId=${workspaceId}`),
@@ -363,6 +392,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       tagId: null,
       query: '',
       sort: 'updated',
+      views: [],
+      activeViewId: null,
+      searchAttachments: [],
+      searchTookMs: null,
+      lastReplaceUndo: null,
       loadingList: false,
       listError: null,
       syncState: 'idle',
@@ -381,10 +415,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const requestSeq = ++listRequestSeq;
     if (!options?.silent) set({ loadingList: !options?.append });
     try {
-      let response: { notes: NoteSummary[]; total: number; allTotal: number };
+      let response: { notes: NoteSummary[]; total: number; allTotal: number; attachments?: Array<{ id: string; noteId: string; noteTitle: string; filename: string; mime: string }>; tookMs?: number };
       if (query.trim()) {
-        response = await api.get<{ notes: NoteSummary[]; total: number; allTotal: number }>(
-          `/api/search?workspaceId=${workspaceId}&q=${encodeURIComponent(query.trim())}&limit=100`,
+        const params = new URLSearchParams({ workspaceId, q: query.trim(), limit: '100', sort });
+        if (filter !== 'all') {
+          params.set('filter', filter);
+        }
+        if (filter === 'folder' && folderId) params.set('folderId', folderId);
+        if (filter === 'tag' && tagId) params.set('tagId', tagId);
+        response = await api.get<{ notes: NoteSummary[]; total: number; allTotal: number; attachments: Array<{ id: string; noteId: string; noteTitle: string; filename: string; mime: string }>; tookMs: number }>(
+          `/api/search?${params.toString()}`,
         );
       } else {
         const params = new URLSearchParams({
@@ -413,6 +453,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         offline: false,
         serverOffset: offset,
         hasMore: offset < response.total,
+        ...(options?.append
+          ? {}
+          : {
+              searchAttachments: query.trim() ? (response.attachments ?? []) : [],
+              searchTookMs: query.trim() ? (response.tookMs ?? null) : null,
+            }),
       });
       if (!get().vaultWorkspace) {
         await cacheWorkspace(workspaceId, {
@@ -459,9 +505,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       let response: { notes: NoteSummary[]; total: number; allTotal: number };
       if (query.trim()) {
-        response = await api.get<{ notes: NoteSummary[]; total: number; allTotal: number }>(
-          `/api/search?workspaceId=${workspaceId}&q=${encodeURIComponent(query.trim())}&limit=60&offset=${serverOffset}`,
-        );
+        const params = new URLSearchParams({ workspaceId, q: query.trim(), limit: '60', offset: String(serverOffset), sort });
+        if (filter !== 'all') {
+          params.set('filter', filter);
+        }
+        if (filter === 'folder' && folderId) params.set('folderId', folderId);
+        if (filter === 'tag' && tagId) params.set('tagId', tagId);
+        response = await api.get<{ notes: NoteSummary[]; total: number; allTotal: number }>(`/api/search?${params.toString()}`);
       } else {
         const params = new URLSearchParams({ workspaceId, filter, sort, limit: '100', offset: String(serverOffset) });
         if (filter === 'folder' && folderId) params.set('folderId', folderId);
@@ -527,6 +577,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       folderId: opts?.folderId !== undefined ? opts.folderId : filter === 'folder' ? get().folderId : null,
       tagId: opts?.tagId !== undefined ? opts.tagId : filter === 'tag' ? get().tagId : null,
       query: '',
+      sort: get().sort === 'relevance' ? 'updated' : get().sort,
+      activeViewId: null,
+      searchAttachments: [],
+      searchTookMs: null,
       sidebarMobileOpen: false,
       notes: [],
       total: 0,
@@ -538,12 +592,128 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setQuery: (query) => {
-    set({ query });
+    const hasQuery = Boolean(query.trim());
+    set({
+      query,
+      activeViewId: null,
+      ...(hasQuery && get().sort === 'updated' ? { sort: 'relevance' as const } : {}),
+      ...(!hasQuery && get().sort === 'relevance' ? { sort: 'updated' as const } : {}),
+      ...(hasQuery ? {} : { searchAttachments: [], searchTookMs: null }),
+    });
   },
 
   setSort: (sort) => {
-    set({ sort });
+    set({ sort, activeViewId: null });
     void get().refreshList();
+  },
+
+  refreshViews: async () => {
+    const { workspaceId, vaultWorkspace } = get();
+    if (!workspaceId || vaultWorkspace) {
+      set({ views: [] });
+      return;
+    }
+    try {
+      const response = await api.get<{ views: SavedView[] }>(`/api/views?workspaceId=${workspaceId}`);
+      if (get().workspaceId !== workspaceId) return;
+      set({ views: response.views });
+    } catch {
+      /* keep existing list; views are optional convenience */
+    }
+  },
+
+  saveView: async (name) => {
+    const { workspaceId, filter, folderId, tagId, query, sort, vaultWorkspace } = get();
+    const clean = name.trim();
+    if (!workspaceId || vaultWorkspace) return null;
+    if (!clean) return null;
+    if (filter === 'trash') {
+      toast('warning', translate('当前筛选不能保存为视图'), translate('请先选择全部、最近、收藏、文件夹或标签筛选'));
+      return null;
+    }
+    try {
+      const response = await api.post<{ view: SavedView }>('/api/views', {
+        workspaceId,
+        name: clean,
+        query: query.trim(),
+        filter,
+        folderId: filter === 'folder' ? folderId : null,
+        tagId: filter === 'tag' ? tagId : null,
+        sort,
+      });
+      set({ views: [response.view, ...get().views], activeViewId: response.view.id });
+      toast('success', translate('视图已保存'));
+      return response.view;
+    } catch (error) {
+      toast('error', translate('保存视图失败'), (error as Error).message);
+      return null;
+    }
+  },
+
+  applyView: async (view) => {
+    if (get().workspaceId !== view.workspaceId) return;
+    set({
+      filter: view.filter,
+      folderId: view.filter === 'folder' ? view.folderId : null,
+      tagId: view.filter === 'tag' ? view.tagId : null,
+      query: view.query,
+      sort: view.sort,
+      activeViewId: view.id,
+      notes: [],
+      total: 0,
+      loadingList: true,
+      listError: null,
+      searchAttachments: [],
+      searchTookMs: null,
+    });
+    await get().refreshList();
+  },
+
+  deleteView: async (id) => {
+    try {
+      await api.delete(`/api/views/${id}`);
+      set({
+        views: get().views.filter((view) => view.id !== id),
+        activeViewId: get().activeViewId === id ? null : get().activeViewId,
+      });
+      toast('success', translate('视图已删除'));
+      return true;
+    } catch (error) {
+      toast('error', translate('删除视图失败'), (error as Error).message);
+      return false;
+    }
+  },
+
+  refreshLatestReplaceUndo: async () => {
+    const { workspaceId, vaultWorkspace } = get();
+    if (!workspaceId || vaultWorkspace) {
+      set({ lastReplaceUndo: null });
+      return;
+    }
+    try {
+      const response = await api.get<{ undo: { id: string; summary: Record<string, unknown>; createdAt: string; expiresAt: string } | null }>(
+        `/api/notes/batch-replace/latest?workspaceId=${workspaceId}`,
+      );
+      if (get().workspaceId === workspaceId) set({ lastReplaceUndo: response.undo });
+    } catch {
+      /* ignore: undo hint is optional */
+    }
+  },
+
+  undoBatchReplace: async (id) => {
+    const undoId = id ?? get().lastReplaceUndo?.id;
+    if (!undoId) return false;
+    try {
+      await api.post(`/api/notes/batch-replace/${undoId}/undo`);
+      set({ lastReplaceUndo: null });
+      await get().refreshAll();
+      toast('success', translate('已撤销批量替换'));
+      return true;
+    } catch (error) {
+      toast('error', translate('撤销失败'), (error as Error).message);
+      await get().refreshLatestReplaceUndo();
+      return false;
+    }
   },
 
   openNote: async (noteId, options) => {
@@ -1014,19 +1184,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  batchAction: async (action, ids) => {
+  batchAction: async (action, ids, options) => {
     try {
-      const response = await api.post<{ affected: number }>('/api/notes/batch', { action, ids });
+      const response = await api.post<{ affected: number; failed?: Array<{ id: string; reason: string }>; total?: number }>('/api/notes/batch', {
+        action,
+        ids,
+        ...(options?.folderId !== undefined ? { folderId: options.folderId } : {}),
+        ...(options?.tagId ? { tagId: options.tagId } : {}),
+      });
       await get().refreshAll();
       if (get().note && ids.includes(get().note!.id) && (action === 'trash' || action === 'delete')) {
         set({ note: null });
       }
       await persistSnapshot(get());
-      if (response.affected < ids.length) {
-        toast('warning', translate('部分操作完成'), translate('成功 {done} 项，失败 {failed} 项', { done: response.affected, failed: ids.length - response.affected }));
+      const failed = response.failed ?? [];
+      if (failed.length || response.affected < ids.length) {
+        toast(
+          'warning',
+          translate('部分操作完成'),
+          translate('成功 {done} 项，失败 {failed} 项', { done: response.affected, failed: Math.max(failed.length, ids.length - response.affected) }),
+        );
         return false;
       }
-      toast('success', translate('操作完成'));
+      toast('success', translate('操作完成'), translate('已作用于 {n} 篇笔记', { n: response.affected }));
       return true;
     } catch (error) {
       toast('error', translate('操作失败'), (error as Error).message);
@@ -1192,6 +1372,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     tagId: null,
     query: '',
     sort: 'updated',
+    views: [],
+    activeViewId: null,
+    searchAttachments: [],
+    searchTookMs: null,
+    lastReplaceUndo: null,
     offline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
     syncState: 'idle',
     syncMessage: null,

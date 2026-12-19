@@ -1,6 +1,6 @@
 import { config } from '../config.js';
 
-const icons = ['#17865b', '#7c5cff', '#0f9d76', '#d97706', '#dc3d5d', '#0e7490', '#9333ea'];
+const icons = ['#157a52', '#7c5cff', '#0f9d76', '#d97706', '#dc3d5d', '#0e7490', '#9333ea'];
 
 export function avatarColor(seed: string): string {
   let hash = 0;

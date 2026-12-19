@@ -499,19 +499,25 @@ export function EditorPane({
       return;
     }
     let active = true;
-    api.get<{ shares: Array<{ revokedAt: string | null; expiresAt: string | null }> }>(`/api/notes/${note.id}/shares`)
-      .then((response) => {
-        if (active) {
-          setHasActiveShare(
-            response.shares.some((share) => !share.revokedAt && (!share.expiresAt || new Date(share.expiresAt).getTime() > Date.now())),
-          );
-        }
-      })
-      .catch(() => {
-        if (active) setHasActiveShare(false);
-      });
+    const loadActive = () => {
+      api.get<{ shares: Array<{ revokedAt: string | null; expiresAt: string | null }> }>(`/api/notes/${note.id}/shares`)
+        .then((response) => {
+          if (active) {
+            setHasActiveShare(
+              response.shares.some((share) => !share.revokedAt && (!share.expiresAt || new Date(share.expiresAt).getTime() > Date.now())),
+            );
+          }
+        })
+        .catch(() => {
+          if (active) setHasActiveShare(false);
+        });
+    };
+    loadActive();
+    const onSharesChanged = () => loadActive();
+    window.addEventListener('nh:shares-changed', onSharesChanged);
     return () => {
       active = false;
+      window.removeEventListener('nh:shares-changed', onSharesChanged);
     };
   }, [note?.id, note?.canShare, showShare]);
 

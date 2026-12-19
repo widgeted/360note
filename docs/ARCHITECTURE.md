@@ -67,7 +67,7 @@ Fastify API (Node.js, TypeScript)
 
 ## 2. 数据模型（PostgreSQL）
 
-迁移目录：`apps/server/src/migrations/`，从 `001_init.sql` 到 `019_session_adoption.sql`（以目录内最新编号为准）。
+迁移目录：`apps/server/src/migrations/`，从 `001_init.sql` 到 `022_share_snapshots.sql`（以目录内最新编号为准）。0.5.0 新增 `saved_views`、`batch_replace_undos` 与分享快照列。
 
 ### 2.1 用户与认证
 
@@ -124,8 +124,12 @@ Fastify API (Node.js, TypeScript)
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
-| `share_links` | id, note_id, token_hash, token_cipher, permission(view/comment/edit), password_hash, expires_at, revoked_at, view_count, last_accessed_at | 分享链接 |
+| `share_links` | id, note_id, token_hash, token_cipher, permission(view/comment/edit), password_hash, expires_at, revoked_at, view_count, last_accessed_at, snapshot_title, snapshot_content_md, snapshot_version, snapshot_updated_at | 分享链接；快照列为 NULL 表示历史的实时分享；有值表示固定发布快照（可编辑分享必须为 NULL） |
 | `comments` | id, note_id, user_id, guest_name, body, resolved, ip, created_at | 评论；公开访客评论记录 IP |
+
+0.5.0 新增表：
+- `saved_views`（workspace_id, user_id, name, query, filter, folder_id, tag_id, sort）：每个用户在每个空间最多 50 个私有保存视图；不用于加密空间。
+- `batch_replace_undos`（workspace_id, user_id, summary, changes JSONB, expires_at, undone_at）：批量查找替换的可撤销副本，24 小时过期、每批最多 50 篇且原文总计不超过 12MB；撤销前逐个校验当前版本，若被再次编辑返回 409 而不覆盖。
 
 分享 token：12 字节 CSPRNG base64url（96 bit，16 个字符）。只存 SHA-256 哈希用于查找；另以 AES-GCM 加密存一份，供笔记所有者再次复制链接。密码使用 scrypt；解锁后签发 2 小时 HMAC Token，写入 `nh_share_access` Cookie（Path=`/api/public`），用于后续 API/图片请求；非浏览器客户端也可在解锁响应中取得 `accessToken`，再以 `x-share-access` 请求头访问 `/s/:token` 与公开 API。
 
@@ -216,9 +220,9 @@ Editor (debounce 800ms)
 - `note:<id>`：笔记正文 + `baseContent`。
 - `draft:<id>`：输入中的草稿（标题/正文/baseVersion/时间）。
 - `outbox`：待同步的 create/update 项，按 note 合并。
-- 打开过的笔记可离线阅读/编辑；工作区加载后后台缓存最近 120 篇（`/api/notes/offline-bundle`）。
+- Service Worker 预缓存应用外壳与 `offline.html`（ADR-014）；打开过的笔记可离线阅读/编辑；工作区加载后后台缓存最近 120 篇（`/api/notes/offline-bundle`），分享缩略图按需缓存。
 - 本地新建笔记先使用 `local-*` ID，联网后转正式 ID 并替换 URL。
-- 附件离线不支持上传（UI 明确提示）；这是当前已知限制。
+- 原始附件离线读取与上传不承诺支持（UI 明确提示，缩略图除外）；这是当前已知限制。
 
 ---
 
@@ -277,7 +281,7 @@ ORDER BY rank DESC, is_pinned DESC, updated_at DESC
 - 主密钥 `NOTE360_MASTER_KEY` 为 32 字节 base64；缺失时生产启动失败。
 - 文件格式：`[version=1][iv 12][tag 16][ciphertext]`，AAD=`360note:attachment`。
 - 启用/停用对象存储时按行迁移：上传完成后才更新 `storage_key`；回迁时先写入本机并校验，再更新 `storage_key`。迁移期间新上传保持在本机，结束后补迁，避免快照遗漏。
-- 备份也用同一主密钥加密，AAD=`360note:backup`。
+- 备份也用同一主密钥加密，AAD=`360note:backup`；v2 文件格式为 `[2][iv 12][ciphertext][tag 16]`，读取端同时兼容 v1 `[1][iv 12][tag 16][ciphertext]`。
 - 认证解析失败（数据库/连接池不可用）返回 503 `SERVICE_UNAVAILABLE`，绝不返回 401；前端只有在 `/api/auth/me` 确认 401 后才清除会话。
 - 加密空间不使用主密钥加密正文：随机数据密钥由空间密码 scrypt 派生的 KEK 包裹；笔记/版本/附件使用该数据密钥，AES-256-GCM，AAD 绑定 workspace/note/attachment。解锁期间数据密钥只在 Node 内存，按标签页 token + 会话 + 15 分钟滑动过期保存。
 - 丢失主密钥 = 附件/备份不可读；运行手册要求离线保存密钥。
@@ -293,6 +297,7 @@ ORDER BY rank DESC, is_pinned DESC, updated_at DESC
 - 生成 12 字节 token；
 - 存 SHA-256 哈希 + AES-GCM 加密 token（用于再次复制）；
 - 密码 scrypt；过期时间；权限 view/comment/edit；
+- 可选 `snapshot: true`（交互 UI 默认开启）：把当前标题/正文/版本写入 `share_links.snapshot_*`；快照分享只允许 view/comment，编辑分享必须实时；
 - 返回 `https://360note.com/s/<token>`。
 
 ### 7.2 访问
@@ -303,7 +308,8 @@ ORDER BY rank DESC, is_pinned DESC, updated_at DESC
   - 有权限：返回标题、正文（附件 URL 改写为公开路径）、附件、评论（comment/edit）、作者/工作区/发布时间；
   - 浏览量 +1。
 - 密码解锁：`POST /unlock`，scrypt 校验，签 2h HMAC token，写 Cookie。
-- 公开编辑：`PUT /api/public/shares/:token/note`，要求 edit + 有效 access；保存时把公开附件 URL 归一化回内部 URL；`baseVersion` 冲突返回 409。公开编辑不会触发工作区标题/双向链接传播，不会改写其他笔记。
+- 快照分享：SSR/Markdown/JSON/附件引用统一使用快照标题与正文；原笔记后续编辑不公开，直到所有者 `PATCH /api/shares/:id {refreshSnapshot:true}`；实时分享仍读取最新笔记。
+- 公开编辑：`PUT /api/public/shares/:token/note`，要求实时 edit + 有效 access（快照分享返回 403）；保存时把公开附件 URL 归一化回内部 URL；`baseVersion` 冲突返回 409。公开编辑不会触发工作区标题/双向链接传播，不会改写其他笔记。
 - 评论：`POST /api/public/shares/:token/comments`，guest_name 可选；通知笔记创建者。公开分享的 mutation 以 URL 能力 token（或 SameSite=Lax Cookie）认证，不要求 `X-360note-CSRF`。
 - 服务端渲染：`GET /s/:token` 输出完整正文，`?format=markdown` / `Accept: text/markdown` 输出 Markdown，`?format=json` 输出与公开 API 一致的 JSON；均设置 `noindex`。
 
@@ -315,6 +321,22 @@ ORDER BY rank DESC, is_pinned DESC, updated_at DESC
 - 分享创建/更新/撤销进审计日志。
 
 ---
+
+### 7.4 评论与分享管理
+
+- `GET /api/comments/manage?status=all|open|resolved`：返回用户笔记上的评论或自己发表的评论，含 `canDelete`/`canResolve` 与计数；笔记作者可把自己的笔记上访客评论标记解决/重新打开，只有评论作者可改正文。
+- `GET /api/shares/manage?status=all|active|expired|revoked`：返回当前用户创建且仍属于其空间的分享链接，含状态、快照标记、权限、到期时间与浏览计数；撤销/删除仍走权限校验。
+- 设置→评论与分享提供两个页签与状态筛选。
+
+### 7.5 搜索与保存视图
+
+- `/api/search` 在原有 PostgreSQL FTS + 字面 ILIKE 基础上支持 `filter/folderId/tagId/sort`（默认按相关度），并返回 `matchReasons`（title/content/tag/attachment/fulltext）与 `matchedAttachments`（最多 3 个匹配附件名），以及独立的资源匹配列表；排序支持 relevance/updated/created/title/opened。
+- 加密空间不建索引、不保存视图，搜索返回 400。`GET/POST/PATCH/DELETE /api/views` 保存个人视图（名称、搜索词、筛选、文件夹/标签、排序）。
+
+### 7.6 离线与 PWA 边界（ADR-014）
+
+- Service Worker 预缓存带哈希的 JS/CSS、字体、图标、`registerSW.js` 与 `offline.html`，**不预缓存** `index.html`（保留服务端注入的 head/统计代码）；导航 NetworkFirst，离线回退 `offline.html`，API 请求 NetworkOnly。
+- IndexedDB 缓存最近空间快照、最近 120 篇笔记正文（离线包）与草稿/outbox；分享缩略图按需缓存最多 300 个/30 天。原始附件、上传/OCR、加密空间与搜索索引需联网；离线编辑进入 outbox，恢复联网后串行同步，失败项保留并可重试。
 
 ## 8. 备份与恢复
 
@@ -328,7 +350,8 @@ workspace.json       # folders, tags, notes, noteTags, attachments meta, version
 attachments/<sha256>.bin  # 相同内容只存一份（备份内去重）
 ```
 
-- ZIP 由 `archiver` 流式生成；明文 ZIP 用 AES-256-GCM（v2 流式格式，兼容 v1）加密后存储，下载时解密到临时文件并流式发送。
+- ZIP 由 `archiver` 流式生成；附件逐个通过 `openAttachmentDecryptStream` 流式解密并追加到归档（同一时间只保留一个附件流），不再把附件 Buffer 队列进内存；明文 ZIP 用 AES-256-GCM（v2 流式格式，兼容 v1）加密后存储，`decryptFile` 对 v1/v2 都流式解密并校验 GCM 标签；下载与整站备份演练（`SafeZip` + 流式解密附件采样）不再整包读入内存。
+- 工作区导出 ZIP 的附件同样逐个流式写入；整站备份从对象存储取回附件时使用流式 `GetObject` 管道落临时文件。
 - 预览、合并恢复、替换恢复使用 `yauzl` 流式读取 ZIP；单个附件先落临时文件，再加密写入本地或对象存储，不把整个归档载入内存。
 - 分享链接、API 令牌、用户密码、2FA 密钥**不在备份中**；替换恢复会保留同工作区分享链接，合并恢复不会回放分享；评论作者账号不在备份中，评论按访客名恢复。
 - 备份包含回收站中的笔记与文件夹（带 `trashedAt`），便于完整灾难恢复。
@@ -481,7 +504,7 @@ attachments/<sha256>.bin  # 相同内容只存一份（备份内去重）
 ## 14. 已知限制
 
 1. **E2EE 未提供**：服务端可读正文；隐私政策明确。
-2. **离线仅缓存打开过的笔记**：未预取全库；附件离线不可上传。
+2. **离线范围**：Service Worker 外壳/离线回退 + 已缓存笔记正文/草稿/outbox/分享缩略图；未预取全库，原始附件与上传、OCR、搜索索引、加密空间需联网。
 3. **没有实时协作/CRDT**：多人同时编辑同一笔记时会保留冲突快照到版本历史；分享编辑为保存式。
 4. **已支持可选的 S3 兼容异地备份与对象存储附件**：备份在同一服务器；建议定期下载。
 5. **搜索中文依赖 ILIKE/trigram**：未接中文分词；超大规模库可能变慢。

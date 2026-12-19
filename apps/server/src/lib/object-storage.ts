@@ -1,4 +1,4 @@
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
@@ -318,6 +318,27 @@ export async function getObject(storageKey: string, target: StorageTarget = 'att
   }));
   if (!response.Body) throw new Error('对象存储返回为空');
   return Buffer.from(await response.Body.transformToByteArray());
+}
+
+/** Stream an object body without loading large attachments into memory. */
+export async function getObjectStream(storageKey: string, target: StorageTarget = 'attachment'): Promise<Readable> {
+  const config = await configFor(target);
+  if (!objectStorageConfigured(config)) throw new Error('对象存储配置不完整');
+  const response = await client(config).send(new GetObjectCommand({
+    Bucket: config.bucket,
+    Key: keyFor(config, storageKey),
+  }));
+  if (!response.Body) throw new Error('对象存储返回为空');
+  const body = response.Body as unknown;
+  if (body instanceof Readable) return body;
+  const web = body as { transformToWebStream?: () => ReadableStream<Uint8Array> };
+  if (typeof web.transformToWebStream === 'function') {
+    return Readable.fromWeb(web.transformToWebStream() as Parameters<typeof Readable.fromWeb>[0]);
+  }
+  if (typeof (body as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] === 'function') {
+    return Readable.from(body as AsyncIterable<Uint8Array>);
+  }
+  throw new Error('对象存储返回了无法读取的响应');
 }
 
 export async function deleteObject(storageKey: string, target: StorageTarget = 'attachment'): Promise<void> {

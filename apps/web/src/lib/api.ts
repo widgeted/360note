@@ -114,8 +114,16 @@ export function downloadUrl(path: string): void {
   link.remove();
 }
 
-export async function downloadBlob(path: string, fallbackName: string): Promise<void> {
-  const response = await fetch(path, { credentials: 'same-origin' });
+export async function downloadBlob(path: string, fallbackName: string, init?: { method?: string; body?: unknown }): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (init?.method && init.method !== 'GET') headers['x-360note-csrf'] = '1';
+  if (init?.body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    credentials: 'same-origin',
+    method: init?.method ?? 'GET',
+    headers,
+    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
   if (!response.ok) {
     let message = translate('下载失败');
     try {

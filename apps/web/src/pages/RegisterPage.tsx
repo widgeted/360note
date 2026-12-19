@@ -8,6 +8,7 @@ import { api } from '../lib/api';
 import { hasPendingLocalData } from '../lib/offline';
 import { copyText, emailValid, passwordStrength } from '../lib/utils';
 import { AuthLayout } from './AuthLayout';
+import { ConfirmDialog } from '../components/Modal';
 
 export default function RegisterPage() {
   const t = useT();
@@ -35,6 +36,7 @@ export default function RegisterPage() {
   const [savedKey, setSavedKey] = useState(false);
   const [copied, setCopied] = useState(false);
   const [firstUser, setFirstUser] = useState(false);
+  const [confirmRegister, setConfirmRegister] = useState(false);
 
   useEffect(() => {
     api
@@ -77,10 +79,6 @@ export default function RegisterPage() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    if (await hasPendingLocalData()) {
-      const proceed = window.confirm(t('本机还有未同步的离线修改或草稿。创建新账号会清除这些数据，且无法恢复。建议先回到原账号完成同步或导出。确定继续？'));
-      if (!proceed) return;
-    }
     if (!emailValid(email)) {
       setError(t('请输入有效的邮箱地址'));
       return;
@@ -105,6 +103,14 @@ export default function RegisterPage() {
       setError(t('请先同意服务条款与隐私政策'));
       return;
     }
+    if (await hasPendingLocalData()) {
+      setConfirmRegister(true);
+      return;
+    }
+    await performRegister();
+  }
+
+  async function performRegister() {
     setLoading(true);
     try {
       const response = await register({
@@ -214,6 +220,7 @@ export default function RegisterPage() {
   }
 
   return (
+    <>
     <AuthLayout wide>
       <h1 className="auth-heading">{t('创建你的空间')}</h1>
       <p className="auth-sub">{t('一个邮箱、一个密码，然后直接开始写。')}</p>
@@ -385,5 +392,18 @@ export default function RegisterPage() {
         {t('注册后会生成一个恢复密钥。请提前准备一个离线保存的位置。')}
       </p>
     </AuthLayout>
+    <ConfirmDialog
+      open={confirmRegister}
+      onClose={() => setConfirmRegister(false)}
+      onConfirm={async () => {
+        setConfirmRegister(false);
+        await performRegister();
+      }}
+      title={t('创建新账号会清除本机草稿')}
+      description={t('本机还有未同步的离线修改或草稿。创建新账号会清除这些数据，且无法恢复。建议先回到原账号完成同步或导出。确定继续？')}
+      confirmLabel={t('继续注册')}
+      danger
+    />
+    </>
   );
 }

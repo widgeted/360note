@@ -18,5 +18,76 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run test:pwa
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high
+
+  integration-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: note360
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d note360"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Ephemeral CI-only values for the throwaway Postgres service/job.
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/note360
+      E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/note360
+      SESSION_SECRET: ci-only-session-secret-8f3a91d2c4b7e6a1f0c9d8e7b6a5f4c3
+      NOTE360_MASTER_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      NOTE360_DATA_DIR: /tmp/opencode/ci-note360-data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Integration flows (isolated throwaway databases)
+        run: npm run test:integration
+      - name: Start isolated API for browser tests
+        env:
+          NODE_ENV: test
+          PORT: '8787'
+          HOST: 127.0.0.1
+          PUBLIC_ORIGIN: http://127.0.0.1:8787
+          WEB_DIST: ${{ github.workspace }}/apps/web/dist
+          REGISTRATION_MODE: open
+        run: |
+          mkdir -p /tmp/opencode/ci-note360-data
+          nohup node apps/server/dist/index.js > /tmp/opencode/ci-api.log 2>&1 &
+          echo $! > /tmp/opencode/ci-api.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/health >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/opencode/ci-api.log
+          exit 1
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser E2E (including offline PWA)
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8787
+        run: npm run test:e2e
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo '--- API log ---'
+          cat /tmp/opencode/ci-api.log || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-failure-artifacts
+          path: test-results/
+          if-no-files-found: ignore

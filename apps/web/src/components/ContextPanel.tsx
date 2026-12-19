@@ -491,7 +491,7 @@ export function ContextPanel() {
                     id={`comment-${comment.id}`}
                     key={comment.id}
                   >
-                    <Avatar name={comment.authorName} color={comment.isGuest ? '#6c5ce7' : '#17865b'} size="sm" />
+                    <Avatar name={comment.authorName} color={comment.isGuest ? '#6c5ce7' : '#157a52'} size="sm" />
                     <div className="comment-body">
                       <div className="comment-head">
                         <span className="comment-author">{comment.authorName}</span>

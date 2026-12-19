@@ -93,7 +93,7 @@ export default async function workspaceRoutes(app: FastifyInstance) {
       if (issues.length) throw errors.badRequest(issues[0]);
     }
     const icon = body.icon ?? (body.kind === 'team' ? '👥' : body.kind === 'vault' ? '🔒' : '📔');
-    const color = body.color ?? '#17865b';
+    const color = body.color ?? '#157a52';
     const salt = vault ? randomVaultSalt() : null;
     const dataKey = vault ? randomVaultKey() : null;
     const recoveryKey = vault ? generateVaultRecoveryKey() : null;

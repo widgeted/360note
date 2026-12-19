@@ -3,8 +3,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config, paths } from '../config.js';
-import { encryptBuffer, decryptBuffer, encryptFile, decryptFile } from './crypto.js';
-import { attachmentObjectStorageKey, attachmentStorageKeyFromObject, deleteObject, getObject, getObjectStorageConfig, objectExists, objectStorageConfigured, putObject, putObjectStream, attachmentStorageMigrationMode } from './object-storage.js';
+import { encryptBuffer, decryptBuffer, encryptFile, decryptFile, decryptReadable } from './crypto.js';
+import type { Readable } from 'node:stream';
+import { attachmentObjectStorageKey, attachmentStorageKeyFromObject, deleteObject, getObject, getObjectStream, getObjectStorageConfig, objectExists, objectStorageConfigured, putObject, putObjectStream, attachmentStorageMigrationMode } from './object-storage.js';
 
 const ATTACHMENT_AAD = '360note:attachment';
 const BACKUP_AAD = '360note:backup';
@@ -100,6 +101,28 @@ export async function readAttachment(storageKey: string, key?: Buffer): Promise<
   const target = path.join(paths.attachments, storageKey);
   assertInside(paths.attachments, target);
   return decryptBuffer(await fsp.readFile(target), ATTACHMENT_AAD, key);
+}
+
+/**
+ * Open an attachment as a decrypted stream. Local files and object storage are
+ * both read incrementally so backup of large attachments never needs a full
+ * plaintext copy in process memory.
+ */
+export async function openAttachmentDecryptStream(storageKey: string, key?: Buffer): Promise<Readable> {
+  if (storageKey.startsWith('s3:')) {
+    return decryptReadable(await getObjectStream(storageKey), ATTACHMENT_AAD, key);
+  }
+  const target = path.join(paths.attachments, storageKey);
+  assertInside(paths.attachments, target);
+  return decryptReadable(fs.createReadStream(target, { highWaterMark: 1024 * 1024 }), ATTACHMENT_AAD, key);
+}
+
+/** Open an encrypted backup archive as a decrypted stream. */
+export async function openBackupDecryptStream(filename: string): Promise<Readable> {
+  const target = path.join(paths.backups, backupStorageKey(filename));
+  assertInside(paths.backups, target);
+  await fsp.access(target, fs.constants.R_OK);
+  return decryptReadable(fs.createReadStream(target, { highWaterMark: 1024 * 1024 }), BACKUP_AAD);
 }
 
 async function removeLocalAttachmentFiles(storageKey: string): Promise<void> {

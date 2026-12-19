@@ -3,7 +3,32 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — 2026-12-15
+## [0.5.0] — 2026-12-20
+
+稳定性与日常体验批次：流式备份/导出、可靠 PWA 离线、批量整理与可撤销替换、保存视图、命中解释、分享快照与评论/分享管理、可移植 CI 门禁。
+
+### Added
+
+- **保存视图**：`saved_views`（迁移 020）+ `/api/views` CRUD；搜索词 + 筛选（全部/最近/收藏/文件夹/标签）+ 排序可保存为个人视图（每空间 50 个），列表菜单一键恢复/删除；加密空间禁用。
+- **搜索命中解释与筛选**：`/api/search` 支持 `filter/folderId/tagId/sort`（默认相关度）并返回 `matchReasons`、`matchedAttachments`；列表显示命中原因徽标、匹配附件区与结果耗时；开搜自动相关度，清空恢复更新时间排序。
+- **批量操作**：多选后支持移动到文件夹、添加/移除标签、导出所选（Markdown+附件 ZIP，仅所选）、恢复/删除；返回受影响/失败计数，弹窗与选择条明确所选数量与范围。
+- **可撤销批量查找替换**：预览命中数与前后片段；应用要求提交预览版本，仅改所选笔记且不传播 Wiki 链接到其他笔记；`batch_replace_undos`（迁移 021）保留 24 小时（≤50 篇/12MB），撤销遇后续编辑返回 409 不覆盖。
+- **评论与分享管理**：设置→评论与分享（两个页签）；评论支持未解决/已解决筛选、作者或笔记所有者标记解决/重开；`/api/shares/manage` 按有效/过期/已撤销筛选并显示权限、密码、快照、浏览数与复制/撤销/清理。
+- **分享快照**：`share_links.snapshot_*`（迁移 022）；交互分享默认固定当前版本，可手动刷新或转快照；快照只允许 view/comment，可编辑分享必须实时；SSR/Markdown/JSON/评论/附件统一使用快照内容；MCP/CLI 增加可选 `snapshot` 参数。
+- **PWA 离线契约**：预缓存应用外壳/哈希资源/`offline.html`，导航 NetworkFirst + 离线回退，API NetworkOnly；`npm run test:pwa` 与 Playwright 离线重载用例校验。
+- **CI 门禁**：Node 22/26 矩阵跑类型检查/单元/构建/PWA 校验；新增 PostgreSQL 16 service 的集成与 Chromium E2E job，失败上传 API 日志与 Playwright 产物。
+
+### Fixed（稳定性与安全）
+
+- **备份/导出内存**：工作区备份逐附件流式解密追加 ZIP，不再把所有附件 Buffer 排入内存；`decryptFile`/`createDecryptStream` 对 v1/v2 均流式解密并校验 GCM 标签；工作区导出、用户导出下载与整站备份下载/演练改用流式，附件不再整包入内存。
+- **导入预览卡死**：`/api/import/upload` 错误地在 `runJob` 前把任务标为 running，`claimJob` 永远拿不到锁导致预览永远“分析中”；改为保持 queued 由 runJob 原子领取。
+- **Node 26 测试失败**：Node 26 全局 Web Storage 占位遮蔽 jsdom 的 localStorage；新增 `vitest.setup.ts` 注入 jsdom Storage，类型/单元测试在 Node 22 与 26 均通过。
+- **PWA 预缓存为空**：`workbox-build` 的 glob 11 与全局 minimatch 11 override 不兼容导致预缓存只剩图标；将 glob override 到 14.0.9 并验证 63 项预缓存（含 offline.html、全部资源），同时修复 manifest/theme-color 品牌色为 `#157a52`。
+- **测试隔离**：Playwright 默认指向 `http://127.0.0.1:8787` 并拒绝生产域名（除非显式 `E2E_ALLOW_PRODUCTION=1`）；集成脚本改用 `tests/integration/test-db.mjs`、`process.execPath` 与仓库相对路径，支持 CI PostgreSQL service。
+- **依赖**：vite 升级 7.3.8（修复 critical dev RCE 告警）、terser 5.51.4；保留无法无痛修复的 cheerio→css-what 6 个 moderate 生产告警（不降级 cheerio）并在 QUALITY 记录 dev-only s3rver 告警。
+- **前端细节**：登录/注册的“切换账号清本机草稿”改为 ConfirmDialog（移除 window.confirm）；新 UI 文案补齐中英翻译；服务共享视图/批量替换/分享状态沿用现有 13px token 样式。
+
+### Security（2026-12-15 审计整改）
 
 安全审计后的修复批次：源站防护、API 令牌边界、账户锁定、公开分享契约与前端一致性。
 
@@ -33,6 +58,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - 新增 `apps/server/src/auth-guard.test.ts`（令牌路径编码绕过、写令牌读权限、公开分享 CSRF 豁免、无效 Bearer 不豁免 CSRF）。
 - `npm run typecheck`、`npm test`（shared 18 / server 38 / web 18 / cli 5）、`npm run build` 通过；`npm audit --omit=dev --audit-level=high` 退出 0（6 moderate，均来自 cheerio→css-what 链）。
 - 生产 Nginx 实测：直连源站 443 返回 403，`https://360note.com/health` 与 `https://360biji.com/health` 返回 200。
+
+### Tests（0.5.0 最终）
+
+- `npm run typecheck`、`npm test`（shared 18 / server 39 / web 18 / cli 5）在 Node 22 与 Node 26 下通过。
+- `npm run build` + `npm run test:pwa`（63 项预缓存，含 offline.html 与哈希资源）通过。
+- `npm run test:integration` 在独立 PostgreSQL 16 实例通过 8 个脚本（含新增 `quality-flows.mjs` 13 项: 认证/角色/冲突/附件/搜索视图/批量/可撤销替换/导出/快照分享/导入/备份/整站演练）。
+- 隔离 API + PostgreSQL 上 `npm run test:e2e` 6 条通过（含 390px 移动端与断网 PWA 重载）。
+- `npm audit --omit=dev --audit-level=high` 退出 0。
 
 ## [0.4.1] — 2026-12-12
 

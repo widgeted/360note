@@ -1,4 +1,3 @@
-import AdmZip from 'adm-zip';
 import { createZipArchive } from '../lib/zip-archive.js';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -6,13 +5,15 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import { config, paths } from '../config.js';
 import { many, one, query } from '../db.js';
-import { attachmentThumbnailStorageKey, deleteBackupFile, readBackup, safeFilename, saveBackupFromFile } from '../lib/storage.js';
-import { attachmentStorageKeyFromObject, getObject } from '../lib/object-storage.js';
+import { attachmentThumbnailStorageKey, deleteBackupFile, openBackupDecryptStream, readBackupToFile, safeFilename, saveBackupFromFile } from '../lib/storage.js';
+import { attachmentStorageKeyFromObject, getObjectStream } from '../lib/object-storage.js';
 import { getSetting, setSetting } from './settings.js';
 import { deleteOffsiteBackup, uploadOffsiteBackup } from './offsite.js';
-import { decryptBuffer } from '../lib/crypto.js';
+import { decryptReadable } from '../lib/crypto.js';
+import { SafeZip } from '../lib/zip-reader.js';
 import { audit } from '../lib/audit.js';
 
 const exec = promisify(execFile);
@@ -99,12 +100,18 @@ export async function createInstanceBackup(userId: string): Promise<{ id: string
       const relative = attachmentStorageKeyFromObject(row.storage_key);
       const originalTarget = path.join(attachmentDir, relative);
       await fs.mkdir(path.dirname(originalTarget), { recursive: true, mode: 0o700 });
-      await fs.writeFile(originalTarget, await getObject(row.storage_key), { mode: 0o600 });
+      await pipeline(
+        await getObjectStream(row.storage_key),
+        fsSync.createWriteStream(originalTarget, { mode: 0o600, flags: 'wx' }),
+      );
       try {
         const thumbObject = attachmentThumbnailStorageKey(row.storage_key);
         const thumbTarget = path.join(attachmentDir, attachmentThumbnailStorageKey(relative));
         await fs.mkdir(path.dirname(thumbTarget), { recursive: true, mode: 0o700 });
-        await fs.writeFile(thumbTarget, await getObject(thumbObject), { mode: 0o600 });
+        await pipeline(
+          await getObjectStream(thumbObject),
+          fsSync.createWriteStream(thumbTarget, { mode: 0o600, flags: 'wx' }),
+        );
       } catch {
         /* Thumbnails can be regenerated; a missing one must not block disaster recovery. */
       }
@@ -184,8 +191,8 @@ export async function listInstanceBackups() {
   }>('SELECT id, filename, size_bytes, status, offsite_status, offsite_error, created_at FROM instance_backups ORDER BY created_at DESC');
 }
 
-export async function downloadInstanceBackup(filename: string): Promise<Buffer> {
-  return readBackup(filename);
+export async function downloadInstanceBackupStream(filename: string) {
+  return openBackupDecryptStream(filename);
 }
 
 export async function deleteInstanceBackup(id: string): Promise<void> {
@@ -196,38 +203,72 @@ export async function deleteInstanceBackup(id: string): Promise<void> {
   await query('DELETE FROM instance_backups WHERE id = $1', [id]);
 }
 
+const INSTANCE_BACKUP_LIMITS = {
+  maxEntries: 500_000,
+  maxEntryBytes: 8 * 1024 * 1024 * 1024,
+  maxTotalBytes: 32 * 1024 * 1024 * 1024,
+  maxCompressionRatio: 1000,
+} as const;
+
 export async function runInstanceRestoreDrill(actorId?: string | null): Promise<{ ok: boolean; backup: string | null; error: string | null }> {
   const settings = await getInstanceBackupSettings();
   const latest = await one<{ filename: string }>('SELECT filename FROM instance_backups ORDER BY created_at DESC LIMIT 1');
   if (!latest) {
     return { ok: false, backup: null, error: '没有可演练的整站备份' };
   }
+  const tempDir = await fs.mkdtemp(path.join(paths.temp, 'instance-drill-'));
+  const zipPath = path.join(tempDir, 'backup.zip');
   try {
-    const buffer = await readBackup(latest.filename);
-    const zip = new AdmZip(buffer);
-    const manifest = zip.getEntry('manifest.json');
-    const dump = zip.getEntry('database.dump');
-    if (!manifest || !dump) throw new Error('整站备份缺少 manifest 或 database.dump');
-    const dumpData = dump.getData();
-    if (dumpData.subarray(0, 5).toString() !== 'PGDMP') throw new Error('数据库导出格式无效');
-    const attachments = zip.getEntries().filter((entry) => entry.entryName.startsWith('attachments/') && !entry.isDirectory);
-    for (const entry of attachments.slice(0, 3)) {
-      decryptBuffer(entry.getData(), '360note:attachment');
+    await fs.mkdir(paths.temp, { recursive: true, mode: 0o700 });
+    await readBackupToFile(latest.filename, zipPath);
+    const zip = await SafeZip.open(zipPath, INSTANCE_BACKUP_LIMITS);
+    try {
+      if (!zip.has('manifest.json') || !zip.has('database.dump')) {
+        throw new Error('整站备份缺少 manifest 或 database.dump');
+      }
+      const manifest = JSON.parse((await zip.read('manifest.json', 1024 * 1024)).toString('utf8')) as { format?: string };
+      if (manifest.format !== '360note-instance-backup') throw new Error('整站备份清单格式无效');
+      const dumpStream = await zip.stream('database.dump');
+      const head = Buffer.alloc(5);
+      let read = 0;
+      try {
+        for await (const chunk of dumpStream) {
+          const data = chunk as Buffer;
+          const take = Math.min(5 - read, data.length);
+          data.copy(head, read, 0, take);
+          read += take;
+          if (read >= 5) break;
+        }
+      } finally {
+        dumpStream.destroy();
+      }
+      if (read < 5 || head.toString('utf8') !== 'PGDMP') throw new Error('数据库导出格式无效');
+      // Verify a sample of attachment streams (full AES-GCM tag check) without
+      // loading any attachment or the whole archive into memory.
+      const attachments = zip.list().filter((entry) => entry.name.startsWith('attachments/') && !entry.isDirectory);
+      for (const entry of attachments.slice(0, 3)) {
+        let bytes = 0;
+        for await (const chunk of decryptReadable(await zip.stream(entry.name), '360note:attachment')) {
+          bytes += (chunk as Buffer).length;
+        }
+        if (bytes === 0) throw new Error('整站备份包含空附件');
+      }
+      const next = await saveInstanceBackupSettings({
+        drillEnabled: settings.drillEnabled,
+        drillFrequencyHours: settings.drillFrequencyHours,
+      });
+      await setSetting('instanceBackup', {
+        ...next,
+        lastDrillAt: new Date().toISOString(),
+        lastDrillOk: true,
+        lastDrillError: null,
+        lastDrillBackup: latest.filename,
+      });
+      await audit({ actorId, action: 'admin.instance_backup.drill', meta: { ok: true, backup: latest.filename, attachments: attachments.length }, ip: null });
+      return { ok: true, backup: latest.filename, error: null };
+    } finally {
+      zip.close();
     }
-    const next = await saveInstanceBackupSettings({
-      drillEnabled: settings.drillEnabled,
-      drillFrequencyHours: settings.drillFrequencyHours,
-    });
-    const nextWithDrill = {
-      ...next,
-      lastDrillAt: new Date().toISOString(),
-      lastDrillOk: true,
-      lastDrillError: null,
-      lastDrillBackup: latest.filename,
-    };
-    await setSetting('instanceBackup', nextWithDrill);
-    await audit({ actorId, action: 'admin.instance_backup.drill', meta: { ok: true, backup: latest.filename, attachments: attachments.length }, ip: null });
-    return { ok: true, backup: latest.filename, error: null };
   } catch (error) {
     const message = (error as Error).message.slice(0, 500);
     const next = await getInstanceBackupSettings();
@@ -240,6 +281,8 @@ export async function runInstanceRestoreDrill(actorId?: string | null): Promise<
     });
     await audit({ actorId, action: 'admin.instance_backup.drill', meta: { ok: false, backup: latest.filename, error: message }, ip: null });
     return { ok: false, backup: latest.filename, error: message };
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

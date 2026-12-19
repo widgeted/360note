@@ -20,6 +20,7 @@ import path from 'node:path';
 import pg from 'pg';
 import assert from 'node:assert/strict';
 import { sha256 } from '../../apps/server/dist/lib/crypto.js';
+import { repoRoot, nodeBin, createTestDatabase, dropTestDatabase } from './test-db.mjs';
 
 const baseDatabaseUrl = process.env.DATABASE_URL;
 if (!baseDatabaseUrl) throw new Error('DATABASE_URL is required');
@@ -120,16 +121,16 @@ function toolValue(result) {
 
 function cli(args, env = {}) {
   return execFileSync(process.execPath, ['packages/cli/dist/index.js', ...args], {
-    cwd: '/opt/360note',
+    cwd: repoRoot,
     env: { ...process.env, NOTE360_CONFIG_DIR: cliDir, ...env },
     encoding: 'utf8',
   });
 }
 
 async function main() {
-  execFileSync('sudo', ['-u', 'postgres', 'createdb', '-O', 'note360', database]);
-  child = spawn('/opt/node22/bin/node', ['apps/server/dist/index.js'], {
-    cwd: '/opt/360note',
+  await createTestDatabase(baseDatabaseUrl, database);
+  child = spawn(nodeBin, ['apps/server/dist/index.js'], {
+    cwd: repoRoot,
     env: {
       ...process.env,
       DATABASE_URL: dbUrl.toString(),
@@ -138,7 +139,7 @@ async function main() {
       NODE_ENV: 'production',
       PUBLIC_ORIGIN: base,
       NOTE360_DATA_DIR: dataDir,
-      WEB_DIST: '/opt/360note/apps/web/dist',
+      WEB_DIST: repoRoot + '/apps/web/dist',
       NOTE360_ENV_FILE: '/tmp/opencode/nonexistent.env',
       SMTP_HOST: '',
       REGISTRATION_MODE: 'open',
@@ -304,7 +305,7 @@ main()
     }
     if (pool) await pool.end().catch(() => {});
     try {
-      execFileSync('sudo', ['-u', 'postgres', 'dropdb', '--if-exists', database]);
+      await dropTestDatabase(baseDatabaseUrl, database);
     } catch (error) {
       console.error('failed to drop mcp database', error.message);
     }

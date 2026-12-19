@@ -6,6 +6,43 @@
 
 ---
 
+## 2026-12-20 · 稳定性、离线、批量整理与发布边界（0.5.0）
+
+### 背景与发现
+
+用户要求以稳定性和日常体验为先做一轮审查整改：先修复有证据的缺陷，再补高频整理/检索；保留现有安全与产品边界（不提供 E2EE、不引入实时协同/插件运行时）。
+
+关键实测缺陷：
+- **导入预览永久卡住**：`/api/import/upload` 在 `runJob` 前把任务设为 running，而 `claimJob` 只接收 queued，导致所有上传返回 202 但任务永远停在 progress 2。已改为保持 queued（`routes/import.ts`），`quality-flows` 覆盖导入预览+执行。
+- **大型工作区备份内存无界**：`createBackupArchive` 原先 `readAttachment` 成 Buffer 再 `archive.append`；导出/整站备份演练/下载也整包入内存。已增加 `createDecryptStream`/`decryptReadable`/`openAttachmentDecryptStream`/`openBackupDecryptStream`，备份与工作区导出逐附件流式解密；`decryptFile` 支持 v1/v2 流式认证；整站备份下载/演练使用流式读取与 `SafeZip` 采样校验。集成备份/整站演练通过，新增流式分片/篡改单测。
+- **PWA 离线失效**：`workbox-build` 依赖的 glob 11 与升级后的 minimatch 11 override 不兼容，workbox 的 glob 返回空，`sw.js` 只剩图标预缓存，`offline.html`/JS/CSS 未缓存。将 glob override 到 14.0.9 后预缓存 63 项；`npm run test:pwa` 防回归，Playwright 实测断网重载可读缓存笔记。
+- **Node 26 单测失败**：Node 26 全局 `localStorage` 占位遮蔽 jsdom Storage；`apps/web/vitest.setup.ts` 注入 jsdom 实现，`testTimeout` 20s，Node 22/26 全通过。
+- **测试误打生产**：`playwright.config.ts` 改为默认 localhost，拒绝 360note.com/360biji.com；E2E 可用 `E2E_DATABASE_URL` 在隔离库插入注册码创建一次性账号；集成脚本统一使用 `test-db.mjs`/`process.execPath`/相对路径，可在 CI PostgreSQL service 运行。
+
+### 新增能力
+
+- 保存视图（迁移 020 `saved_views`，`/api/views` CRUD；每空间 50 个；搜索词+筛选+排序）。搜索命中原因/匹配附件/结果耗时；`/api/search` 支持 filter/folder/tag/sort 与默认相关度排序（`relevance` 加入 NoteSort；无搜索时按更新时间）。
+- 批量操作：移动、添加/移除标签、导出所选（`POST /api/notes/export-batch`，仅所选笔记+附件流式 ZIP）、恢复/删除；返回 `affected`/`failed` 并显示数量。
+- 批量查找替换（迁移 021 `batch_replace_undos`）：预览→按预览版本应用→24h 可撤销（≤50 篇/12MB）；仅改所选，不传播标题链接；撤销遇后续编辑返回 409，不覆盖新内容；失败/冲突有明确提示。
+- 评论与分享管理：设置→评论与分享两页签；`/api/comments/manage?status=open|resolved|all`（作者/笔记作者可解决）、`/api/shares/manage?status=active|expired|revoked|all`（计数、状态、快照/权限/密码、复制/撤销/清理）。
+- 分享快照（迁移 022 `share_links.snapshot_*`）：交互分享默认固定当前版本，可手动刷新/转快照；快照只允许 view/comment，可编辑必须实时；SSR/Markdown/JSON/评论/附件统一用快照内容，公开编辑拒绝快照；MCP/CLI 增加可选 snapshot。
+- 登录/注册的“本机未同步数据”确认从 `window.confirm` 改为 ConfirmDialog；设计 token 品牌色统一为 `#157a52`；新增 UI 文案均有中英翻译。
+
+### 验证（最终）
+
+- `npm run typecheck`、`npm test`：shared 18 / server 39 / web 18 / cli 5，Node 22 与 Node 26 均通过。
+- `npm run build` + `npm run test:pwa` 通过（63 项预缓存含 offline.html/JS/CSS，无 index.html）。
+- 独立 PostgreSQL 16 实例：`npm run test:integration` 8 个脚本全 PASS（含 `quality-flows.mjs` 13 个 PASS）；隔离 API 上 `npm run test:e2e` 6 条全 PASS；`npm audit --omit=dev --audit-level=high` 退出 0（剩余 6 个 moderate 来自 cheerio→css-what，不降级；dev-only s3rver 告警已记录）。
+- CI：Node 22/26 矩阵 + `test:pwa`；`integration-e2e` job 使用 postgres:16 service 跑集成/E2E 并上传失败诊断产物。
+
+### 已披露限制 / 后续
+
+- 离线仅覆盖应用外壳、已缓存笔记正文/草稿/outbox 与分享缩略图（ADR-014）；原始附件下载/上传、OCR、搜索索引、加密空间仍需联网。
+- 搜索为 PostgreSQL FTS（simple）+ 字面 ILIKE，不做语义/向量检索；加密空间不建索引且不能保存视图。
+- 快照只固定标题/正文/版本；引用的附件仍取决于附件是否被删除。可编辑分享必须实时；旧实时分享保留实时行为并标注。
+- 保留 `cheerio → css-what` 6 个 moderate 生产依赖告警（修复需破坏性降级）；`s3rver` 仅用于手动对象存储脚本，dev 告警不进入生产镜像。
+- 生产部署需按 OPERATIONS 在停机窗口执行（迁移 020–022 为加法迁移：新建表/加可空列，已备份）。
+
 ## 2026-12-12 · AI 接入体验收尾：复制即用 + 分享页可读（0.4.1）
 
 ### 背景
@@ -17,7 +54,7 @@
 - `apps/server/src/routes/shares.ts`：抽出 `loadPublicShare(token, request, { countView })`，REST GET 与分享页共用。
 - `apps/server/src/index.ts`：新增 `GET /s/:token`；扩展 `sendAppShell` 支持 title/description/og/head/body/bootstrap 覆盖；分享页 SSR 全文 + 内嵌 payload；`?format=markdown|json`、`Accept: text/markdown`；ETag、`X-Note-Version`、`X-Share-Permission`、`Link`；密码分享未解锁不泄露标题/正文。
 - `apps/server/src/lib/share-page.ts`：分享 Markdown、SSR 文章、head tags、bootstrap、og:image。
-- `apps/web/src/pages/SharePage.tsx`：读取 `#nh-share-bootstrap` 作为初始 state；有 payload 时跳过首次请求，避免闪烁；无 payload（密码分享/客户端导航）仍走 API。
+- `apps/web/src/pages/SharePage.tsx`：读取 `script[data-share-bootstrap]` 作为初始 state；有 payload 时跳过首次请求，避免闪烁；无 payload（密码分享/客户端导航）仍走 API。
 - 设置 → API：
   - 令牌弹窗新增三段可复制内容：MCP 配置（含令牌）、发给 AI 的说明（含令牌）、CLI 登录命令。
   - AI 工具卡片新增“查看接入说明”弹窗：MCP JSON 模板、AI 说明模板、聊天型 AI 用分享链接、CLI/Skills。

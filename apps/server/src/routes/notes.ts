@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { many, one } from '../db.js';
 import { clientIp, requireAuth } from '../auth.js';
 import { audit } from '../lib/audit.js';
-import { errors } from '../lib/errors.js';
+import { AppError, errors } from '../lib/errors.js';
 import { noteContentSchema, noteTitleSchema, parse, uuidSchema } from '../lib/validate.js';
 import { snippetFor } from '../lib/text.js';
 import { deleteAttachment } from '../lib/storage.js';
@@ -35,7 +35,7 @@ const listQuery = z.object({
   filter: z.enum(['all', 'recent', 'favorites', 'trash', 'folder', 'tag', 'shared']).default('all'),
   folderId: z.string().uuid().optional(),
   tagId: z.string().uuid().optional(),
-  sort: z.enum(['updated', 'created', 'title', 'opened']).default('updated'),
+  sort: z.enum(['updated', 'created', 'title', 'opened', 'relevance']).default('updated'),
   q: z.string().max(300).optional(),
   limit: z.coerce.number().min(1).max(100).default(40),
   offset: z.coerce.number().min(0).default(0),
@@ -67,7 +67,7 @@ export default async function noteRoutes(app: FastifyInstance) {
     const auth = requireAuth(request);
     const started = Date.now();
     const params = parse(
-      listQuery.extend({ q: z.string().max(300).default('') }),
+      listQuery.extend({ q: z.string().max(300).default(''), sort: z.enum(['updated', 'created', 'title', 'opened', 'relevance']).default('relevance') }),
       request.query,
     );
     if (!params.q.trim()) {
@@ -91,45 +91,82 @@ export default async function noteRoutes(app: FastifyInstance) {
     const like = `%${q.replace(/[%_\\]/g, (value) => `\\${value}`)}%`;
     const offset = Math.max(params.offset, 0);
     const limit = Math.min(params.limit, 60);
-    const rows = await many<Parameters<typeof mapSummary>[0] & { rank: number }>(
+    const values: unknown[] = [params.workspaceId, q, like];
+    const add = (value: unknown): string => {
+      values.push(value);
+      return `$${values.length}`;
+    };
+    const scope: string[] = ['n.workspace_id = $1', 'n.deleted_at IS NULL'];
+    if (params.filter === 'trash') {
+      scope.push('n.trashed_at IS NOT NULL');
+    } else {
+      scope.push('n.trashed_at IS NULL');
+      if (params.filter === 'favorites') scope.push('n.is_favorite = true');
+      if (params.filter === 'recent') scope.push("n.updated_at >= now() - interval '30 days'");
+      if (params.filter === 'folder' && params.folderId) scope.push(`n.folder_id = ${add(params.folderId)}`);
+      if (params.filter === 'tag' && params.tagId) {
+        scope.push(`EXISTS (SELECT 1 FROM note_tags nt WHERE nt.note_id = n.id AND nt.tag_id = ${add(params.tagId)})`);
+      }
+      if (params.filter === 'shared') {
+        scope.push(`EXISTS (SELECT 1 FROM share_links sl WHERE sl.note_id = n.id AND sl.revoked_at IS NULL AND (sl.expires_at IS NULL OR sl.expires_at > now()))`);
+      }
+      if (params.filter === 'folder' && !params.folderId) scope.push('FALSE');
+      if (params.filter === 'tag' && !params.tagId) scope.push('FALSE');
+    }
+    const matchClause = `(
+      n.search_vector @@ websearch_to_tsquery('simple', $2)
+      OR n.title ILIKE $3 ESCAPE '\\'
+      OR n.content_md ILIKE $3 ESCAPE '\\'
+      OR EXISTS (
+        SELECT 1 FROM note_tags nt JOIN tags t ON t.id = nt.tag_id
+        WHERE nt.note_id = n.id AND t.name ILIKE $3 ESCAPE '\\'
+      )
+      OR EXISTS (
+        SELECT 1 FROM attachments a
+        WHERE a.note_id = n.id AND a.deleted_at IS NULL
+          AND (a.filename ILIKE $3 ESCAPE '\\' OR a.ocr_text ILIKE $3 ESCAPE '\\' OR a.image_tags::text ILIKE $3 ESCAPE '\\')
+      )
+    )`;
+    const where = `${scope.join(' AND ')} AND ${matchClause}`;
+    const limitParam = add(limit);
+    const offsetParam = add(offset);
+    const order =
+      params.sort === 'updated' ? 'n.is_pinned DESC, n.updated_at DESC'
+      : params.sort === 'created' ? 'n.created_at DESC'
+      : params.sort === 'title' ? 'lower(n.title) ASC'
+      : params.sort === 'opened' ? 'n.last_opened_at DESC NULLS LAST, n.updated_at DESC'
+      : 'rank DESC, n.is_pinned DESC, n.updated_at DESC';
+    const rows = await many<Parameters<typeof mapSummary>[0] & {
+      rank: number;
+      fulltext_match: boolean;
+      content_md: string;
+      matched_attachments: unknown;
+    }>(
       `SELECT n.*,
         COALESCE((
           SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'color', t.color) ORDER BY lower(t.name))
           FROM note_tags nt JOIN tags t ON t.id = nt.tag_id WHERE nt.note_id = n.id
         ), '[]'::json) AS tags,
         (SELECT count(*)::text FROM attachments a WHERE a.note_id = n.id AND a.deleted_at IS NULL) AS attachment_count,
-        ts_rank_cd(n.search_vector, websearch_to_tsquery('simple', $2)) AS rank
+        ts_rank_cd(n.search_vector, websearch_to_tsquery('simple', $2)) AS rank,
+        (n.search_vector @@ websearch_to_tsquery('simple', $2)) AS fulltext_match,
+        COALESCE((
+          SELECT json_agg(filename ORDER BY created_at DESC) FROM (
+            SELECT a.filename, a.created_at FROM attachments a
+            WHERE a.note_id = n.id AND a.deleted_at IS NULL
+              AND (a.filename ILIKE $3 ESCAPE '\\' OR a.ocr_text ILIKE $3 ESCAPE '\\' OR a.image_tags::text ILIKE $3 ESCAPE '\\')
+            ORDER BY a.created_at DESC LIMIT 3
+          ) matched
+        ), '[]'::json) AS matched_attachments
        FROM notes n
-       WHERE n.workspace_id = $1 AND n.deleted_at IS NULL AND n.trashed_at IS NULL
-         AND (
-           n.search_vector @@ websearch_to_tsquery('simple', $2)
-           OR n.title ILIKE $3 ESCAPE '\\'
-           OR n.content_md ILIKE $3 ESCAPE '\\'
-           OR EXISTS (
-             SELECT 1 FROM note_tags nt JOIN tags t ON t.id = nt.tag_id
-             WHERE nt.note_id = n.id AND t.name ILIKE $3 ESCAPE '\\'
-           )
-           OR EXISTS (
-             SELECT 1 FROM attachments a
-             WHERE a.note_id = n.id AND a.deleted_at IS NULL
-               AND (a.filename ILIKE $3 ESCAPE '\\' OR a.ocr_text ILIKE $3 ESCAPE '\\' OR a.image_tags::text ILIKE $3 ESCAPE '\\')
-           )
-         )
-       ORDER BY rank DESC, n.is_pinned DESC, n.updated_at DESC
-       LIMIT $4 OFFSET $5`,
-      [params.workspaceId, q, like, limit, offset],
+       WHERE ${where}
+       ORDER BY ${order}
+       LIMIT ${limitParam} OFFSET ${offsetParam}`,
+      values,
     );
     const countRow = await one<{ count: string }>(
-      `SELECT count(*)::text AS count FROM notes n
-       WHERE n.workspace_id = $1 AND n.deleted_at IS NULL AND n.trashed_at IS NULL
-         AND (
-           n.search_vector @@ websearch_to_tsquery('simple', $2)
-           OR n.title ILIKE $3 ESCAPE '\\'
-           OR n.content_md ILIKE $3 ESCAPE '\\'
-           OR EXISTS (SELECT 1 FROM note_tags nt JOIN tags t ON t.id = nt.tag_id WHERE nt.note_id = n.id AND t.name ILIKE $3 ESCAPE '\\')
-           OR EXISTS (SELECT 1 FROM attachments a WHERE a.note_id = n.id AND a.deleted_at IS NULL AND (a.filename ILIKE $3 ESCAPE '\\' OR a.ocr_text ILIKE $3 ESCAPE '\\' OR a.image_tags::text ILIKE $3 ESCAPE '\\'))
-         )`,
-      [params.workspaceId, q, like],
+      `SELECT count(*)::text AS count FROM notes n WHERE ${where}`,
+      values.slice(0, -2),
     );
     const attachments = await many<{
       id: string;
@@ -150,12 +187,25 @@ export default async function noteRoutes(app: FastifyInstance) {
        WHERE n.workspace_id = $1 AND n.deleted_at IS NULL AND n.trashed_at IS NULL`,
       [params.workspaceId],
     );
+    const needle = q.toLowerCase();
     return {
       allTotal: Number(allCount?.count ?? 0),
-      notes: rows.map((row) => ({
-        ...mapSummary(row),
-        snippet: snippetFor((row as unknown as { content_md: string }).content_md, q),
-      })),
+      notes: rows.map((row) => {
+        const tags = (row.tags ?? []) as Array<{ id: string; name: string; color: string | null }>;
+        const matchedAttachments = Array.isArray(row.matched_attachments) ? row.matched_attachments.map(String) : [];
+        const reasons: string[] = [];
+        if (row.title.toLowerCase().includes(needle)) reasons.push('title');
+        if (row.excerpt.toLowerCase().includes(needle) || row.content_md.toLowerCase().includes(needle)) reasons.push('content');
+        if (tags.some((tag) => tag.name.toLowerCase().includes(needle))) reasons.push('tag');
+        if (matchedAttachments.length) reasons.push('attachment');
+        if (row.fulltext_match && !reasons.includes('content')) reasons.push('fulltext');
+        return {
+          ...mapSummary(row),
+          snippet: snippetFor(row.content_md, q),
+          matchReasons: reasons,
+          matchedAttachments,
+        };
+      }),
       attachments: attachments.map((row) => ({
         id: row.id,
         noteId: row.note_id,
@@ -351,9 +401,13 @@ export default async function noteRoutes(app: FastifyInstance) {
       }),
       request.body,
     );
+    if (body.action === 'move' && body.folderId === undefined) throw errors.badRequest('请选择目标文件夹');
+    if ((body.action === 'tag' || body.action === 'untag') && !body.tagId) throw errors.badRequest('缺少标签');
+    const uniqueIds = [...new Set(body.ids)];
     let affected = 0;
+    const failed: Array<{ id: string; reason: string }> = [];
     const fileKeys: string[] = [];
-    for (const id of body.ids) {
+    for (const id of uniqueIds) {
       try {
         if (body.action === 'trash') {
           await trashNote(id, auth.user.id);
@@ -364,12 +418,15 @@ export default async function noteRoutes(app: FastifyInstance) {
         } else if (body.action === 'move') {
           await updateNote({ noteId: id, userId: auth.user.id, folderId: body.folderId ?? null });
         } else if (body.action === 'tag' || body.action === 'untag') {
+          const tagId = body.tagId!;
           const { note } = await getNoteForUser(id, auth.user.id);
-          if (!body.tagId) throw errors.badRequest('缺少标签');
-          if (body.action === 'tag' && !note.tags.some((tag) => tag.id === body.tagId)) {
-            await updateNote({ noteId: id, userId: auth.user.id, tagIds: [...note.tags.map((tag) => tag.id), body.tagId] });
-          } else if (body.action === 'untag') {
-            await updateNote({ noteId: id, userId: auth.user.id, tagIds: note.tags.filter((tag) => tag.id !== body.tagId).map((tag) => tag.id) });
+          if (!note.canEdit) throw errors.forbidden('没有编辑权限');
+          const tag = await one<{ id: string; workspace_id: string }>('SELECT id, workspace_id FROM tags WHERE id = $1', [tagId]);
+          if (!tag || tag.workspace_id !== note.workspaceId) throw errors.badRequest('标签不存在');
+          if (body.action === 'tag' && !note.tags.some((entry) => entry.id === tagId)) {
+            await updateNote({ noteId: id, userId: auth.user.id, tagIds: [...note.tags.map((entry) => entry.id), tagId] });
+          } else if (body.action === 'untag' && note.tags.some((entry) => entry.id === tagId)) {
+            await updateNote({ noteId: id, userId: auth.user.id, tagIds: note.tags.filter((entry) => entry.id !== tagId).map((entry) => entry.id) });
           }
         } else {
           const favorite = body.action === 'favorite' ? true : body.action === 'unfavorite' ? false : undefined;
@@ -378,11 +435,12 @@ export default async function noteRoutes(app: FastifyInstance) {
         }
         affected++;
       } catch (error) {
-        app.log.warn({ error, noteId: id, action: body.action }, 'batch action skipped');
+        if (!(error instanceof AppError)) app.log.warn({ error, noteId: id, action: body.action }, 'batch action skipped');
+        failed.push({ id, reason: error instanceof AppError ? error.message : '操作失败' });
       }
     }
     await cleanupFiles(fileKeys);
-    return { affected };
+    return { affected, failed, total: uniqueIds.length };
   });
 
   app.get('/api/notes/:id/export', {

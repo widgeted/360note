@@ -14,6 +14,7 @@ export interface CreateShareLinkInput {
   permission: SharePermission;
   password?: string | null;
   expiresAt?: string | null;
+  snapshot?: boolean;
   ip?: string | null;
 }
 
@@ -24,6 +25,8 @@ export interface CreatedShareLink {
   hasPassword: boolean;
   expiresAt: string | null;
   createdAt: string;
+  snapshot: boolean;
+  snapshotVersion: number | null;
 }
 
 /**
@@ -47,6 +50,10 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
   if (input.expiresAt && new Date(input.expiresAt) <= new Date()) {
     throw errors.badRequest('过期时间必须晚于现在');
   }
+  const snapshot = input.snapshot === true;
+  if (snapshot && input.permission === 'edit') {
+    throw errors.badRequest('可编辑分享必须实时显示最新内容，不能使用固定快照');
+  }
 
   // 12 random bytes = 96 bits, rendered as 16 base64url characters. This is
   // short enough to paste comfortably and still infeasible to brute-force.
@@ -54,8 +61,9 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
   const shareId = crypto.randomUUID();
   const passwordHash = input.password ? await hashPassword(input.password) : null;
   const row = await one<{ created_at: Date }>(
-    `INSERT INTO share_links (id, note_id, token_hash, token_cipher, permission, password_hash, expires_at, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at`,
+    `INSERT INTO share_links (id, note_id, token_hash, token_cipher, permission, password_hash, expires_at, created_by,
+       snapshot_title, snapshot_content_md, snapshot_version, snapshot_updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING created_at`,
     [
       shareId,
       input.noteId,
@@ -65,6 +73,10 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
       passwordHash,
       input.expiresAt ? new Date(input.expiresAt) : null,
       input.userId,
+      snapshot ? note.title : null,
+      snapshot ? note.contentMd : null,
+      snapshot ? note.version : null,
+      snapshot ? new Date(note.updatedAt) : null,
     ],
   );
   scheduleImageAnalysis(note.id);
@@ -74,7 +86,7 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
     action: 'share.create',
     targetType: 'note',
     targetId: input.noteId,
-    meta: { permission: input.permission, password: Boolean(input.password), expiresAt: input.expiresAt ?? null },
+    meta: { permission: input.permission, password: Boolean(input.password), expiresAt: input.expiresAt ?? null, snapshot },
     ip: input.ip ?? null,
   });
   return {
@@ -84,5 +96,7 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
     hasPassword: Boolean(input.password),
     expiresAt: input.expiresAt ?? null,
     createdAt: row!.created_at.toISOString(),
+    snapshot,
+    snapshotVersion: snapshot ? note.version : null,
   };
 }

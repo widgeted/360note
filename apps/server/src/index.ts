@@ -18,6 +18,7 @@ import requestContextPlugin from '@fastify/request-context';
 import authRoutes from './routes/auth.js';
 import workspaceRoutes from './routes/workspaces.js';
 import noteRoutes from './routes/notes.js';
+import batchRoutes from './routes/batch.js';
 import folderRoutes from './routes/folders.js';
 import tagRoutes from './routes/tags.js';
 import attachmentRoutes from './routes/attachments.js';
@@ -30,6 +31,7 @@ import backupRoutes from './routes/backups.js';
 import adminRoutes from './routes/admin.js';
 import accountRoutes from './routes/account.js';
 import templateRoutes from './routes/templates.js';
+import viewRoutes from './routes/views.js';
 import { loadPublicShare } from './routes/shares.js';
 import { renderShareBody, renderShareBootstrap, renderShareHeadTags, renderShareMarkdown, shareDescription, shareOgImage } from './lib/share-page.js';
 import { originFromRequest } from './lib/origin.js';
@@ -104,7 +106,7 @@ Commands:
     360note note restore <note-id-or-url>
     360note search "keyword" --workspace <id>
     360note upload <note-id> ./image.png
-    360note share <note-id> [--permission view|comment|edit] [--password ...]
+    360note share <note-id> [--permission view|comment|edit] [--password ...] [--snapshot]
     360note mcp        # stdio MCP proxy for local clients
 
 Every command accepts \`--json\` for machine-readable output.
@@ -128,6 +130,9 @@ CLI and 360note Markdown. Copy the folder to \`.agents/skills/360note/\` or
 - GET /api/folders?workspaceId=<id> · GET /api/tags?workspaceId=<id>
 - POST /api/notes/<note-id>/attachments (multipart/form-data, field name: file)
 - GET /api/export?workspaceId=<id>&format=md|html|json
+- POST /api/notes/<note-id>/shares {permission?, password?, expiresAt?, snapshot?} (snapshot=true pins the current version; editable shares must stay live)
+- GET /api/search?workspaceId=<id>&q=... returns matchReasons and matchedAttachments
+- GET/POST/PATCH/DELETE /api/views (saved search/filter views)
 
 ### Public share links
 
@@ -386,6 +391,7 @@ async function buildServer() {
 
   await app.register(authRoutes);
   await app.register(workspaceRoutes);
+  await app.register(batchRoutes);
   await app.register(noteRoutes);
   await app.register(folderRoutes);
   await app.register(tagRoutes);
@@ -399,6 +405,7 @@ async function buildServer() {
   await app.register(adminRoutes);
   await app.register(accountRoutes);
   await app.register(templateRoutes);
+  await app.register(viewRoutes);
 
   // Share pages are capability URLs. Render the article server-side so a
   // browser without JS, a crawler, or a chat AI given only the link can read

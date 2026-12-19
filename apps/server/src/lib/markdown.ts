@@ -66,7 +66,7 @@ export function exportHtmlDocument(input: {
   footer?: string;
   accent?: string;
 }): string {
-  const accent = input.accent || '#17865b';
+  const accent = input.accent || '#157a52';
   return `<!doctype html>
 <html lang="zh-CN">
 <head>

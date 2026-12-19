@@ -54,14 +54,17 @@ export default async function importRoutes(app: FastifyInstance) {
       await updateJob(jobId, { status: 'error', error: '没有上传文件' }).catch(() => {});
       throw errors.badRequest('请选择要导入的文件');
     }
-    await updateJob(jobId, { status: 'running', progress: 2, message: '正在分析导入内容…' });
+    // Keep the job queued so runJob's atomic claim owns the transition to
+    // running. Marking it running here made claimJob return false and left
+    // every import preview stuck at "running" forever.
+    await updateJob(jobId, { progress: 2, message: '正在分析导入内容…' });
     runJob(jobId, async () => {
       const parsed = await parseImport({ jobDir, uploads });
       await fs.writeFile(path.join(jobDir, 'parsed.json'), JSON.stringify(parsed), { mode: 0o600 });
       const preview = previewFromParsed(parsed);
       return { stage: 'preview', preview };
     });
-    return reply.status(202).send({ jobId, status: 'running' });
+    return reply.status(202).send({ jobId, status: 'queued' });
   });
 
   app.get('/api/import/:jobId', async (request) => {

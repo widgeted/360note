@@ -9,6 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { repoRoot, nodeBin, createTestDatabase, dropTestDatabase } from './test-db.mjs';
 
 const baseDatabaseUrl = process.env.DATABASE_URL;
 if (!baseDatabaseUrl) throw new Error('DATABASE_URL is required');
@@ -31,7 +32,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let created = false;
 
 try {
-  execFileSync('sudo', ['-u', 'postgres', 'createdb', '-O', 'note360', database]);
+  await createTestDatabase(baseDatabaseUrl, database);
   created = true;
   await migrate();
 
@@ -91,7 +92,7 @@ try {
   await closePools().catch(() => {});
   if (created) {
     try {
-      execFileSync('sudo', ['-u', 'postgres', 'dropdb', '--if-exists', database]);
+      await dropTestDatabase(baseDatabaseUrl, database);
     } catch (error) {
       console.error('failed to drop test database', error.message);
     }

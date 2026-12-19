@@ -272,8 +272,8 @@ export default function AccountSettings() {
             <span
               className="workspace-mark"
               style={{
-                background: `${workspace?.color ?? '#17865b'}24`,
-                borderColor: `${workspace?.color ?? '#17865b'}40`,
+                background: `${workspace?.color ?? '#157a52'}24`,
+                borderColor: `${workspace?.color ?? '#157a52'}40`,
                 color: workspace?.color ?? 'var(--blue)',
               }}
             >

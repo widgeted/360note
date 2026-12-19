@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import { PassThrough, Transform, type Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { config } from '../config.js';
 
 function masterKey(): Buffer {
@@ -76,69 +78,116 @@ export async function encryptFile(inputPath: string, outputPath: string, aad = '
   }
 }
 
+/**
+ * Streaming AES-256-GCM decryption for both v1 (tag before ciphertext) and v2
+ * (tag after ciphertext) payloads. Authenticity is still verified in final():
+ * an error is emitted before a consumer can treat the stream as complete.
+ */
+export function createDecryptStream(aad = '360note', key?: Buffer): Transform {
+  const decipherKey = key ?? KEY();
+  let version = 0;
+  let decipher: crypto.DecipherGCM | null = null;
+  let header: Buffer = Buffer.alloc(0);
+  let pending: Buffer = Buffer.alloc(0);
+
+  const makeDecipher = (iv: Buffer, tag: Buffer | null) => {
+    const next = crypto.createDecipheriv('aes-256-gcm', decipherKey, iv);
+    next.setAAD(Buffer.from(aad));
+    if (tag) next.setAuthTag(tag);
+    return next as crypto.DecipherGCM;
+  };
+
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      try {
+        let data = chunk;
+        if (!decipher) {
+          header = header.length ? Buffer.concat([header, chunk]) : chunk;
+          if (header.length < 1) {
+            callback();
+            return;
+          }
+          const nextVersion = header[0];
+          if (nextVersion === 1) {
+            if (header.length < 29) {
+              callback();
+              return;
+            }
+            version = 1;
+            decipher = makeDecipher(header.subarray(1, 13), header.subarray(13, 29));
+            data = header.subarray(29);
+          } else if (nextVersion === 2) {
+            if (header.length < 13) {
+              callback();
+              return;
+            }
+            version = 2;
+            decipher = makeDecipher(header.subarray(1, 13), null);
+            data = header.subarray(13);
+          } else {
+            throw new Error('Unsupported encrypted payload version');
+          }
+          header = Buffer.alloc(0);
+        }
+        if (version === 1) {
+          if (data.length) {
+            const output = decipher.update(data);
+            if (output.length) this.push(output);
+          }
+        } else if (data.length) {
+          pending = pending.length ? Buffer.concat([pending, data]) : data;
+          if (pending.length > 16) {
+            const cut = pending.length - 16;
+            const output = decipher.update(pending.subarray(0, cut));
+            if (output.length) this.push(output);
+            pending = pending.subarray(cut);
+          }
+        }
+        callback();
+      } catch (error) {
+        callback(error as Error);
+      }
+    },
+    flush(callback) {
+      try {
+        if (!decipher) throw new Error('Invalid encrypted payload');
+        if (version === 2) {
+          if (pending.length !== 16) throw new Error('Invalid encrypted payload');
+          decipher.setAuthTag(pending);
+        }
+        const output = decipher.final();
+        if (output.length) this.push(output);
+        callback();
+      } catch (error) {
+        callback(error as Error);
+      }
+    },
+  });
+}
+
 /** Decrypt a v1 or v2 payload to a file without holding the whole archive. */
 export async function decryptFile(inputPath: string, outputPath: string, aad = '360note', key?: Buffer): Promise<void> {
-  const handle = await fsp.open(inputPath, 'r');
-  let version: number;
-  try {
-    const header = Buffer.alloc(1);
-    await handle.read(header, 0, 1, 0);
-    version = header[0];
-  } finally {
-    await handle.close();
-  }
-  if (version === 1) {
-    const plain = decryptBuffer(await fsp.readFile(inputPath), aad, key);
-    const tempPath = `${outputPath}.tmp-${crypto.randomUUID()}`;
-    let out: fsp.FileHandle | null = null;
-    try {
-      out = await fsp.open(tempPath, 'wx', 0o600);
-      await out.write(plain);
-      await out.close();
-      out = null;
-      await fsp.rename(tempPath, outputPath);
-    } catch (error) {
-      await out?.close().catch(() => {});
-      await fsp.rm(tempPath, { force: true }).catch(() => {});
-      throw error;
-    }
-    return;
-  }
-  if (version !== 2) throw new Error('Unsupported encrypted payload version');
-  const size = (await fsp.stat(inputPath)).size;
-  if (size < 30) throw new Error('Invalid encrypted payload');
-  const ivHandle = await fsp.open(inputPath, 'r');
-  let iv: Buffer;
-  let tag: Buffer;
-  try {
-    iv = Buffer.alloc(12);
-    tag = Buffer.alloc(16);
-    await ivHandle.read(iv, 0, 12, 1);
-    await ivHandle.read(tag, 0, 16, size - 16);
-  } finally {
-    await ivHandle.close();
-  }
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key ?? KEY(), iv);
-  decipher.setAAD(Buffer.from(aad));
-  decipher.setAuthTag(tag);
   const tempPath = `${outputPath}.tmp-${crypto.randomUUID()}`;
-  let out: fsp.FileHandle | null = null;
   try {
-    out = await fsp.open(tempPath, 'wx', 0o600);
-    for await (const chunk of fs.createReadStream(inputPath, { start: 13, end: size - 17, highWaterMark: 1024 * 1024 })) {
-      const plain = decipher.update(chunk as Buffer);
-      if (plain.length) await out.write(plain);
-    }
-    const final = decipher.final();
-    if (final.length) await out.write(final);
-    await out.close();
-    out = null;
+    await pipeline(
+      fs.createReadStream(inputPath, { highWaterMark: 1024 * 1024 }),
+      createDecryptStream(aad, key),
+      fs.createWriteStream(tempPath, { flags: 'wx', mode: 0o600 }),
+    );
     await fsp.rename(tempPath, outputPath);
   } catch (error) {
-    await out?.close().catch(() => {});
     await fsp.rm(tempPath, { force: true }).catch(() => {});
     throw error;
   }
+}
+
+/** Pipe an encrypted Node stream through AES-GCM decryption. */
+export function decryptReadable(source: Readable, aad = '360note', key?: Buffer): Readable {
+  const output = new PassThrough();
+  void pipeline(source, createDecryptStream(aad, key), output).catch((error) => {
+    output.destroy(error as Error);
+  });
+  return output;
 }
 
 export function encryptString(plain: string, aad = '360note'): string {

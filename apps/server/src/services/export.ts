@@ -10,8 +10,9 @@ import { many, one } from '../db.js';
 import { AppError, errors } from '../lib/errors.js';
 import { exportHtmlDocument, renderMarkdownHtml } from '../lib/markdown.js';
 import { escapeHtml, stripTitleHeading, wordCount } from '../lib/text.js';
-import { readAttachment, safeFilename } from '../lib/storage.js';
+import { openAttachmentDecryptStream, readAttachment, safeFilename } from '../lib/storage.js';
 import { requireWorkspace } from './workspaces.js';
+import { getNoteForUser } from './notes.js';
 import { audit } from '../lib/audit.js';
 import type { Note } from '@360note/shared';
 
@@ -171,6 +172,45 @@ function stripExternalImages(html: string): string {
   return html.replace(/<img\b[^>]*\bsrc="(?!data:)[^"]*"[^>]*>/gi, '');
 }
 
+/**
+ * Append one decrypted attachment stream to a ZIP and wait until the entry has
+ * been consumed. Keeps at most one attachment stream in flight and never holds
+ * whole files in memory.
+ */
+async function appendAttachmentStream(
+  archive: ReturnType<typeof createZipArchive>,
+  storageKey: string,
+  name: string,
+  active: Set<import('node:stream').Readable>,
+  error: () => Error | null,
+): Promise<void> {
+  if (error()) throw error();
+  const stream = await openAttachmentDecryptStream(storageKey);
+  if (error()) {
+    stream.destroy();
+    throw error();
+  }
+  active.add(stream);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (failure?: Error) => {
+        if (settled) return;
+        settled = true;
+        if (failure) reject(failure);
+        else resolve();
+      };
+      stream.once('error', (failure) => finish(failure instanceof Error ? failure : new Error(String(failure))));
+      stream.once('end', () => finish());
+      stream.once('close', () => finish());
+      archive.append(stream, { name });
+    });
+  } finally {
+    active.delete(stream);
+    stream.destroy();
+  }
+}
+
 export async function exportSingleNote(note: Note, format: 'md' | 'html' | 'pdf', reply: FastifyReply, app: FastifyInstance): Promise<void> {
   const attachments = await noteAttachments(note.id);
   const safeTitle = safeFilename(note.title || '未命名笔记');
@@ -215,16 +255,21 @@ export async function exportSingleNote(note: Note, format: 'md' | 'html' | 'pdf'
       updatedAt: note.updatedAt,
     }) + rewritten;
     const zip = createZipArchive();
+    const activeStreams = new Set<import('node:stream').Readable>();
+    let zipError: Error | null = null;
     zip.on('warning', (error) => app.log.warn({ error }, 'single note export warning'));
-    zip.on('error', (error) => app.log.error({ error }, 'single note export error'));
+    zip.on('error', (error) => {
+      zipError = error;
+      for (const stream of activeStreams) stream.destroy(error);
+      app.log.error({ error }, 'single note export error');
+    });
     zip.pipe(reply.raw);
     reply
       .header('Content-Type', 'application/zip')
       .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${safeTitle}.zip`)}`);
     zip.append(readme, { name: `${safeTitle}.md` });
     for (const attachment of attachments) {
-      const data = await readAttachment(attachment.storage_key);
-      zip.append(data, { name: attachmentPaths.get(attachment.id)! });
+      await appendAttachmentStream(zip, attachment.storage_key, attachmentPaths.get(attachment.id)!, activeStreams, () => zipError);
     }
     await zip.finalize();
     return;
@@ -288,6 +333,92 @@ interface ExportNoteRow {
   tags: Array<{ name: string }>;
 }
 
+/** Export explicitly selected notes (Markdown + attachments) as a ZIP. */
+export async function exportSelectedNotes(input: {
+  noteIds: string[];
+  userId: string;
+  reply: FastifyReply;
+  app: FastifyInstance;
+  ip?: string;
+}): Promise<void> {
+  const seen = new Set<string>();
+  const notes: Note[] = [];
+  let workspaceId: string | null = null;
+  for (const id of input.noteIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const { note } = await getNoteForUser(id, input.userId);
+    if (note.vault) throw errors.forbidden('加密空间内容不可导出');
+    if (note.trashedAt) throw errors.badRequest('回收站中的笔记请先恢复再导出');
+    workspaceId ??= note.workspaceId;
+    notes.push(note);
+  }
+  if (!notes.length) throw errors.notFound('没有可导出的笔记');
+  const archive = createZipArchive();
+  const activeStreams = new Set<import('node:stream').Readable>();
+  let archiveError: Error | null = null;
+  archive.on('warning', (error) => input.app.log.warn({ error }, 'selected export warning'));
+  archive.on('error', (error) => {
+    archiveError = error;
+    for (const stream of activeStreams) stream.destroy(error);
+    input.app.log.error({ error }, 'selected export error');
+  });
+  archive.pipe(input.reply.raw);
+  const stamp = yyyyMMdd();
+  input.reply
+    .header('Content-Type', 'application/zip')
+    .header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`360note-selected-${stamp}.zip`)}`);
+  const usedNoteNames = new Set<string>();
+  const usedAttachmentNames = new Set<string>();
+  let attachmentCount = 0;
+  for (const note of notes) {
+    const attachments = await noteAttachments(note.id);
+    const noteName = uniqueName(`${safeFilename(note.title || '未命名笔记')}-${note.id.slice(0, 8)}.md`, usedNoteNames);
+    let content = note.contentMd;
+    const paths = new Map<string, string>();
+    for (const attachment of attachments) {
+      const pathName = uniqueName(`${attachment.id.slice(0, 8)}-${safeFilename(attachment.filename)}`, usedAttachmentNames);
+      const relative = `attachments/${note.id.slice(0, 8)}/${pathName}`;
+      paths.set(attachment.id, relative);
+      content = content.replace(
+        new RegExp(`(?:https?://[^\\s)"']+)?/api/attachments/${attachment.id}/content`, 'g'),
+        relative,
+      );
+    }
+    const md = frontmatter({
+      id: note.id,
+      title: note.title,
+      tags: note.tags.map((tag) => tag.name),
+      folder: note.folderPath?.map((item) => item.name).join('/') ?? '',
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+    }) + content;
+    archive.append(md, { name: `notes/${noteName}` });
+    for (const attachment of attachments) {
+      const target = paths.get(attachment.id)!;
+      try {
+        await appendAttachmentStream(archive, attachment.storage_key, target, activeStreams, () => archiveError);
+        attachmentCount++;
+      } catch (error) {
+        if (archiveError) throw archiveError;
+        input.app.log.warn({ error, attachmentId: attachment.id }, 'skipping unreadable attachment in selected export');
+      }
+    }
+  }
+  await archive.finalize();
+  if (workspaceId) {
+    await audit({
+      workspaceId,
+      actorId: input.userId,
+      action: 'workspace.export',
+      targetType: 'workspace',
+      targetId: workspaceId,
+      meta: { format: 'md', selected: notes.length, attachments: attachmentCount },
+      ip: input.ip,
+    });
+  }
+}
+
 export async function exportWorkspace(input: {
   workspaceId: string;
   userId: string;
@@ -348,8 +479,14 @@ export async function exportWorkspace(input: {
 
   const exportName = `360note-${safeFilename(workspace.name)}-${yyyyMMdd()}`;
   const archive = createZipArchive();
+  const activeStreams = new Set<import('node:stream').Readable>();
+  let archiveError: Error | null = null;
   archive.on('warning', (error) => input.app.log.warn({ error }, 'export archive warning'));
-  archive.on('error', (error) => input.app.log.error({ error }, 'export archive error'));
+  archive.on('error', (error) => {
+    archiveError = error;
+    for (const stream of activeStreams) stream.destroy(error);
+    input.app.log.error({ error }, 'export archive error');
+  });
   archive.pipe(input.reply.raw);
   input.reply
     .header('Content-Type', 'application/zip')
@@ -429,11 +566,15 @@ export async function exportWorkspace(input: {
     }
     for (const attachment of attachments) {
       try {
-        const data = await readAttachment(attachment.storage_key);
-        archive.append(data, {
-          name: `${exportName}/${attachmentRelative(note.id, attachment)}`,
-        });
+        await appendAttachmentStream(
+          archive,
+          attachment.storage_key,
+          `${exportName}/${attachmentRelative(note.id, attachment)}`,
+          activeStreams,
+          () => archiveError,
+        );
       } catch (error) {
+        if (archiveError) throw archiveError;
         input.app.log.warn({ error, attachmentId: attachment.id }, 'skipping unreadable attachment in export');
       }
     }
@@ -494,7 +635,7 @@ export async function exportWorkspace(input: {
       })
       .join('\n');
     const index = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(workspace.name)} — 360note</title>
-    <style>body{background:#f6f4ef;color:#16181d;font-family:Inter,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:760px;margin:0 auto;padding:70px 28px}h1{font-weight:650;font-size:38px;letter-spacing:-.04em;line-height:1.14;margin:0 0 8px}p{color:#6b6a66}ul{list-style:none;padding:0;margin:36px 0}li{display:flex;justify-content:space-between;border-bottom:1px solid #e4e1da;padding:14px 0}a{color:#14161b;text-decoration:none;font-weight:550}a:hover{color:#17865b;text-decoration:none}span{color:#8a8882;font-size:13px}</style></head><body><h1>${escapeHtml(workspace.name)}</h1><p>${counts.notes} 篇笔记 · 导出于 ${new Date().toLocaleDateString('zh-CN')}</p><ul>${listItems}</ul></body></html>`;
+    <style>body{background:#f6f4ef;color:#16181d;font-family:Inter,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:760px;margin:0 auto;padding:70px 28px}h1{font-weight:650;font-size:38px;letter-spacing:-.04em;line-height:1.14;margin:0 0 8px}p{color:#6b6a66}ul{list-style:none;padding:0;margin:36px 0}li{display:flex;justify-content:space-between;border-bottom:1px solid #e4e1da;padding:14px 0}a{color:#14161b;text-decoration:none;font-weight:550}a:hover{color:#157a52;text-decoration:none}span{color:#8a8882;font-size:13px}</style></head><body><h1>${escapeHtml(workspace.name)}</h1><p>${counts.notes} 篇笔记 · 导出于 ${new Date().toLocaleDateString('zh-CN')}</p><ul>${listItems}</ul></body></html>`;
     archive.append(index, { name: `${exportName}/index.html` });
     archive.append(csvRows.join('\n'), { name: `${exportName}/notes.csv` });
   }

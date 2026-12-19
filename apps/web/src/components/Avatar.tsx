@@ -16,7 +16,7 @@ export function Avatar({
   return (
     <span
       className={cn('avatar', size !== 'md' && `avatar-${size}`, className)}
-      style={{ ['--avatar-color' as string]: color || '#17865b' }}
+      style={{ ['--avatar-color' as string]: color || '#157a52' }}
       role={ariaLabel ? 'img' : undefined}
       aria-label={ariaLabel}
       aria-hidden={ariaLabel ? undefined : true}

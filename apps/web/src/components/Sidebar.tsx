@@ -419,8 +419,8 @@ export function Sidebar() {
               <span
                 className="workspace-mark"
                 style={{
-                  background: `${currentWorkspace?.color ?? '#17865b'}24`,
-                  borderColor: `${currentWorkspace?.color ?? '#17865b'}40`,
+                  background: `${currentWorkspace?.color ?? '#157a52'}24`,
+                  borderColor: `${currentWorkspace?.color ?? '#157a52'}40`,
                   color: currentWorkspace?.color ?? 'var(--sidebar-accent)',
                 }}
               >
@@ -452,8 +452,8 @@ export function Sidebar() {
                         height: 20,
                         borderRadius: 6,
                         fontSize: 13,
-                        background: `${workspace.color ?? '#17865b'}24`,
-                        borderColor: `${workspace.color ?? '#17865b'}40`,
+                        background: `${workspace.color ?? '#157a52'}24`,
+                        borderColor: `${workspace.color ?? '#157a52'}40`,
                         color: workspace.color ?? 'var(--sidebar-accent)',
                       }}
                     >

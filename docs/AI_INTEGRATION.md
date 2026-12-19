@@ -103,6 +103,8 @@ Markdown，附件 URL 为绝对地址。密码分享在解锁前不会泄露正�
    浏览器中解锁会写入 `nh_share_access` Cookie，供 `/api/public/*` 使用；直接访问 `/s/...` 的机器客户端请使用请求头。
 3. 公开分享的评论/编辑以链接能力 token（或解锁 token）认证，**不需要** `X-360note-CSRF` 请求头。
 
+- 公开分享创建支持 `snapshot: true`：把当前标题/正文/版本固定为发布快照；MCP `create_share_link` 与 CLI `360note share --snapshot` 支持该选项（默认 `false` 保持旧 API 行为）。快照分享只能只读或评论，可编辑分享必须实时。所有者的分享列表 `GET /api/notes/:id/shares` 与 `PATCH /api/shares/:id {refreshSnapshot:true}` 可查看/更新快照。
+
 普通聊天 AI 通常只能阅读；评论/编辑需要能发送 HTTP 请求的 Agent。
 
 ## 7. 机器可读说明

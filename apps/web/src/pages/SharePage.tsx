@@ -264,6 +264,12 @@ export default function SharePage() {
               {share.permission === 'view' ? <Eye size={11} /> : share.permission === 'edit' ? <Edit3 size={11} /> : <MessageCircle size={11} />}
               {share.permission === 'view' ? t('只读') : share.permission === 'edit' ? t('可编辑') : t('可评论')}
             </span>
+            {share.snapshot && (
+              <>
+                <span className="dot" />
+                <span>{share.snapshotVersion ? t('固定快照 v{n}', { n: share.snapshotVersion }) : t('固定快照')}</span>
+              </>
+            )}
             {share.expiresAt && (
               <>
                 <span className="dot" />
@@ -308,7 +314,7 @@ export default function SharePage() {
               <div className="public-meta screen-only">
                 <div className="public-byline">
                   <span className="public-author">
-                    <Avatar name={share.authorName} color="#17865b" size="sm" />
+                    <Avatar name={share.authorName} color="#157a52" size="sm" />
                     {share.authorName}
                   </span>
                   <span className="dot" />
