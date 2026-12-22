@@ -123,7 +123,7 @@ Cloudflare IP 段会更新，需要定期对照：
 3. 当前服务器上的 `360biji.com` vhost 保留，数据库和 S3 无需回滚；
 4. 观察两个域名健康状态。
 
-## 尚未完成 / 注意事项
+## 运行注意事项
 
 - Cloudflare DNS、Let's Encrypt 证书和 Full (strict) 已完成；当前公网 `360biji.com` 指向 `106.54.39.248`。
 - Cloudflare Token 仍用于证书续期，保存在 `/etc/letsencrypt/cloudflare.ini`；请妥善保护并按需轮换。
