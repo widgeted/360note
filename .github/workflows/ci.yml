@@ -74,6 +74,7 @@ jobs:
           PUBLIC_ORIGIN: http://127.0.0.1:8787
           WEB_DIST: ${{ github.workspace }}/apps/web/dist
           REGISTRATION_MODE: open
+          SCHEDULER_LEADER: 'false'
         run: |
           mkdir -p /tmp/opencode/ci-note360-data
           nohup node apps/server/dist/index.js > /tmp/opencode/ci-api.log 2>&1 &

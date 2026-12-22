@@ -133,8 +133,14 @@ test('batch replace preview, apply and undo only touches selected notes', async 
     await page.getByRole('menuitem', { name: '查找并替换' }).click();
     await page.locator('#batch-find').fill(token);
     await page.locator('#batch-replace-with').fill(replacement);
+    const previewResponse = page.waitForResponse((response) => response.url().includes('/api/notes/batch-replace/preview'));
     await page.getByRole('button', { name: '预览替换' }).click();
-    await expect(page.getByText(`将在 2 篇笔记中替换 2 处`)).toBeVisible({ timeout: 10_000 });
+    const preview = await previewResponse;
+    expect(preview.status(), await preview.text()).toBe(200);
+    const previewBody = await preview.json();
+    expect(previewBody.totalNotes).toBe(2);
+    expect(previewBody.totalMatches).toBe(2);
+    await expect(page.getByText(/将在\s*2\s*篇笔记中替换\s*2\s*处/)).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: '应用替换' }).click();
     await expect(page.getByText(`已替换 2 篇笔记中的 2 处内容。`)).toBeVisible({ timeout: 10_000 });
     const updatedA = await (await page.request.get(`/api/notes/${noteA}`)).json();
