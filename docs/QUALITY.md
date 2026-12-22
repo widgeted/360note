@@ -211,6 +211,8 @@
 
 ### 3.4.0b 2026-12-20 稳定性与日常体验审计记录
 
+> 2026-12-22 更新：CI 新出现的 `parse5` high 来自未使用的 `cheerio`，已删除依赖；`npm audit --omit=dev --audit-level=high` 现在退出 0（4 moderate，0 high）。
+
 | 项目 | 修复/验证 | 结果 |
 |---|---|---|
 | 大型工作区备份内存 | `createBackupArchive` 逐附件流式解密追加 ZIP；`decryptFile` 支持 v1/v2 流式认证；导出与整站备份演练/下载改流式；`OpenAttachmentDecryptStream` 本机/S3 统一 | 集成测试 `backup-restore-drill`、`quality-flows` 备份/整站演练通过；新增流式解密篡改/分片单测 |
@@ -219,7 +221,7 @@
 | Node 26 测试失败 | Node 26 全局 Web Storage 占位遮蔽 jsdom 的 localStorage；`vitest.setup.ts` 注入 jsdom Storage，`testTimeout=20s` | Node 22 与 Node 26 下 `npm test` 18+39+18+5 全通过 |
 | 测试误打生产 | `playwright.config.ts` 默认 localhost，拒绝生产域名；E2E 通过隔离 DB 注入注册码，不依赖生产凭据 | 本地隔离 API+临时 PostgreSQL 6 条 E2E 全通过 |
 | 批量/整理/发布边界 | 新增保存视图、搜索命中原因/附件结果、批量移动/标签/导出、预览+24h 撤销的批量替换、评论/分享管理中心、快照分享（默认固定、手动更新） | `quality-flows.mjs` 13 项 + E2E 批量/视图/快照用例通过 |
-| 依赖告警 | 升级 vite 7.3.8（修复 critical dev 服务器漏洞）、terser 5.51.4；保留无安全修复的 cheerio→css-what 6 个 moderate 生产告警（降级 cheerio 0.22 是破坏性变更，不采纳）；s3rver 仅在手动对象存储测试使用，其 dev 告警已记录不进入生产镜像 | `npm audit --omit=dev --audit-level=high` 退出 0；完整 audit 剩余告警均为 dev-only s3rver 或上述 moderate 链 |
+| 依赖告警 | 升级 vite 7.3.8（修复 critical dev 服务器漏洞）、terser 5.51.4；移除未使用的 cheerio（同时清除 parse5 high）；保留 node-html-markdown→node-html-parser→css-what 4 个 moderate 生产告警（无可兼容的修复版本）；s3rver 仅在手动对象存储测试使用，其 dev 告警已记录不进入生产镜像 | `npm audit --omit=dev --audit-level=high` 退出 0（4 moderate，0 high/critical） |
 | 文档/测试门禁 | CI 增加 Node 22/26 矩阵、`test:pwa`、PostgreSQL 服务上的 `test:integration`、隔离 API + Chromium E2E 与失败日志/产物 | workflow 更新，见 `.github/workflows/ci.yml` |
 
 ### 3.4.1 样式审计记录
