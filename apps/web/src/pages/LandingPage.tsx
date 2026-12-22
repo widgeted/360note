@@ -179,7 +179,7 @@ export default function LandingPage() {
           <div className="landing-domains-copy">
             <div className="landing-kicker">{t('双语')}</div>
             <h2>{t('两个域名，一套账户。')}</h2>
-            <p>{t('360biji.com 提供中文界面，360note.com 提供英文界面。账户、笔记、附件与团队空间完全互通。')}</p>
+            <p>{t('360biji.com 提供中文界面，由国内节点提供 Web 服务；360note.com 提供英文界面，由当前节点提供 Web 服务。账户、笔记、附件与团队空间完全互通，登录状态与离线缓存按域名独立。')}</p>
           </div>
           <div className="landing-domain-cards">
             {domains.map((domain) => (

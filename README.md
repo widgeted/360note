@@ -97,6 +97,15 @@ curl -fsS https://360note.com/health
 
 ---
 
+## 双域名部署拓扑
+
+- `360biji.com`：中文界面，Web 服务由国内节点 `106.54.39.248` 提供，经 Cloudflare 代理。
+- `360note.com`：英文界面，Web 服务由当前节点提供。
+- 两个节点共享同一 PostgreSQL 主库和同一 S3 附件/媒体 Bucket；国内节点通过 SSH 加密隧道访问主库，备份接口代理到当前节点。
+- 国内节点设置 `SCHEDULER_LEADER=false`，自动备份、清理、OCR 恢复和恢复演练只由当前节点执行。
+- 两个域名的登录状态、Cookie 和 PWA/IndexedDB 缓存按域名独立；账户、笔记、附件和团队空间仍然互通。
+- 详细部署、Cloudflare DNS/TLS、验证与回滚步骤见 [`docs/DOMESTIC-360BIJI.md`](docs/DOMESTIC-360BIJI.md)。
+
 ## 邮件配置
 
 ```env
@@ -163,6 +172,7 @@ npm run test:pwa    # 验证离线预缓存清单与构建契约
 5. **OCR/PDF 依赖服务器环境**：tesseract/pdftotext/Chromium；未安装时降级并提示。
 6. **导入不保证复杂格式 100% 保真**：预览会显示警告；单次最多 250 MB，导入正文上限 2,000,000 字符。
 7. **搜索使用服务端 PostgreSQL 全文 + 字面匹配**：加密空间不建索引；结果会标注命中原因，但不提供嵌入向量/语义搜索。
+8. **双域名节点**：`360biji.com` 的 Web 服务在国内节点，`360note.com` 在当前节点；共享主库和 S3，但登录状态、Cookie 与离线缓存按域名独立。
 
 ---
 
