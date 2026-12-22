@@ -3,7 +3,7 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
-## [0.5.1] — 2026-12-22
+## [Unreleased] — 2026-12-22
 
 ### Changed
 
