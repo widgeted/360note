@@ -74,7 +74,7 @@ SCHEDULER_LEADER=true   # 未设置时默认 true
 - SSL and Certificates — Edit — `360biji.com`
 - Zone Settings — Edit — `360biji.com`（用于切换 SSL 模式）
 
-Token 的 Zone Resources 只授予 `360biji.com`。Token 已使用完毕，建议立即在 Cloudflare 控制台删除（该 Token 没有删除自身的权限）。
+Token 的 Zone Resources 只授予 `360biji.com`。该 Token 已保存到国内服务器 `/etc/letsencrypt/cloudflare.ini`，用于 Let's Encrypt DNS-01 证书续期；**不要直接删除**。如需轮换，请新建一个仅含 DNS Edit 的 Token，更新该文件后再删除旧 Token。
 
 已完成的操作：
 
@@ -126,7 +126,7 @@ Cloudflare IP 段会更新，需要定期对照：
 ## 尚未完成 / 注意事项
 
 - Cloudflare DNS、Let's Encrypt 证书和 Full (strict) 已完成；当前公网 `360biji.com` 指向 `106.54.39.248`。
-- 用于本次操作的 Cloudflare Token 需要手动在控制台删除（Token 本身没有删除自身的权限）。
+- Cloudflare Token 仍用于证书续期，保存在 `/etc/letsencrypt/cloudflare.ini`；请妥善保护并按需轮换。
 - 国内 Nginx 已使用 Let's Encrypt 证书；Cloudflare 使用 Full (strict)。
 - 国内实例 `OCR_ENABLED=false`；需要 OCR/PDF 时再安装 tesseract/pdftotext/Chromium 并开启。
 - 两个域名分别登录；`__Host-` Cookie 和 PWA 缓存按域名隔离。
