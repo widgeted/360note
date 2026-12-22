@@ -18,7 +18,8 @@
 - 当前 `SCHEDULER_LEADER=false`：国内节点不会重复执行自动备份、整站备份、清理、OCR 恢复和恢复演练。
 - 附件/媒体继续写入当前共享 S3 Bucket；国内节点不依赖本机附件目录。部署前已把当前服务器上剩余 13 个本机附件迁移到 S3，生产库中已无 `storage_key NOT LIKE 's3:%'` 的附件。
 - 工作区备份、整站备份、备份恢复等文件接口通过 Nginx 代理到当前节点的 `8788`，避免国内节点读取不到当前服务器上的备份文件。
-- 当前国内 Nginx 使用自签名证书，且源站 ACL 只允许 Cloudflare 网段和本机访问；**在 DNS 切换前不要把 360biji 指向国内 IP 并使用 Full (strict)**，否则证书校验会失败。
+- 国内 Nginx 已使用 Let's Encrypt 证书（DNS-01，证书路径 `/etc/letsencrypt/live/360biji.com/`）；Cloudflare DNS 已指向国内节点，SSL 模式为 **Full (strict)**。
+- 源站 ACL 只允许 Cloudflare 网段和本机访问；`360biji.com` 和 `www.360biji.com` 均已切换到 `106.54.39.248`。
 
 ## 架构
 
@@ -64,34 +65,32 @@ SCHEDULER_LEADER=true   # 未设置时默认 true
 
 不要轮换 `SESSION_SECRET` 或 `NOTE360_MASTER_KEY`；两个节点必须使用相同值。
 
-## Cloudflare 配置（需要 Token）
+## Cloudflare 配置（已完成）
 
-Token 权限建议：
+本次使用的 Token 权限：
 
 - Zone — Read — `360biji.com`
 - DNS — Edit — `360biji.com`
 - SSL and Certificates — Edit — `360biji.com`
 - Zone Settings — Edit — `360biji.com`（用于切换 SSL 模式）
 
-Token 的 Zone Resources 只授予 `360biji.com`，不要授予全部账户。
+Token 的 Zone Resources 只授予 `360biji.com`。Token 已使用完毕，建议立即在 Cloudflare 控制台删除（该 Token 没有删除自身的权限）。
 
-需要完成的操作：
+已完成的操作：
 
-1. 将 `360biji.com` 和 `www.360biji.com` 的 A 记录指向 `106.54.39.248`，开启橙色 Cloudflare 代理。
-2. 创建 Cloudflare Origin Certificate，主机名包含 `360biji.com`、`www.360biji.com`；把证书和私钥安装到：
-   - `/etc/ssl/certs/360biji-origin.crt`
-   - `/etc/ssl/private/360biji-origin.key`
-3. 把 `/etc/nginx/sites-available/360biji.com.conf` 中的 `ssl_certificate` / `ssl_certificate_key` 改为上面的路径。
-4. 把 Cloudflare SSL/TLS 模式设为 **Full (strict)**。
-5. 保持 `Always Use HTTPS` 开启；确认没有 DNS-only 的 360biji 记录。
-6. 验证：
+1. 将 `360biji.com` 和 `www.360biji.com` 的 A 记录指向 `106.54.39.248`，保持橙色 Cloudflare 代理。
+2. 使用 Cloudflare DNS-01 签发 Let's Encrypt 证书（`/etc/letsencrypt/live/360biji.com/`）。
+3. 把 `/etc/nginx/sites-available/360biji.com.conf` 的证书路径改为 Let's Encrypt 证书。
+4. Cloudflare SSL/TLS 模式保持 **Full (strict)**。
+5. `Always Use HTTPS` 保持开启；确认没有 DNS-only 的 360biji 记录。
+6. 已验证：
    - `https://360biji.com/health` 返回 200；
    - 首页标题为 `360笔记`；
    - 静态 `/assets/*`、`/sw.js`、`/offline.html` 返回 200；
    - `/api/public/config` 返回 `publicOrigin=https://360biji.com`；
    - 用同一账户在两个域名分别登录，笔记/附件/分享数据一致；
    - 备份下载/恢复接口可用（代理到当前节点）。
-7. 如暂时没有 Origin Certificate：可先把 Cloudflare SSL 模式设为 **Full (not strict)** 使用当前自签名证书完成切换；拿到证书后立即改回 Full (strict)。
+7. 当前证书由 certbot 自动续期；Cloudflare 边缘到源站使用 Full (strict)。
 
 不要在 Cloudflare 开启 China Network 或依赖未验证的国内加速；如果国内访问 Cloudflare 不稳定，需要换成已备案的国内 CDN，并重新评估源站 ACL。
 
@@ -126,8 +125,9 @@ Cloudflare IP 段会更新，需要定期对照：
 
 ## 尚未完成 / 注意事项
 
-- Cloudflare DNS/Origin Certificate/SSL 模式尚未切换（需要 API Token）；当前公网 `360biji.com` 仍指向当前服务器，国内节点已就绪。
-- 当前国内 Nginx 使用自签名证书，只能配合 Cloudflare Full (not strict) 临时使用。
+- Cloudflare DNS、Let's Encrypt 证书和 Full (strict) 已完成；当前公网 `360biji.com` 指向 `106.54.39.248`。
+- 用于本次操作的 Cloudflare Token 需要手动在控制台删除（Token 本身没有删除自身的权限）。
+- 国内 Nginx 已使用 Let's Encrypt 证书；Cloudflare 使用 Full (strict)。
 - 国内实例 `OCR_ENABLED=false`；需要 OCR/PDF 时再安装 tesseract/pdftotext/Chromium 并开启。
 - 两个域名分别登录；`__Host-` Cookie 和 PWA 缓存按域名隔离。
 - 分享链接按创建域名生成；旧链接不会自动迁移。
