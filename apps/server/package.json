@@ -22,7 +22,6 @@
     "@fastify/static": "^10.1.10",
     "adm-zip": "^0.6.1",
     "archiver": "^8.0.0",
-    "cheerio": "^1.1.2",
     "dotenv": "^17.2.3",
     "fast-xml-parser": "^5.12.1",
     "fastify": "^5.12.8",
