@@ -533,8 +533,11 @@ async function start() {
   const app = await buildServer();
   await app.listen({ port: config.port, host: config.host });
   app.log.info(`360note API listening on http://${config.host}:${config.port}`);
-  void resumePendingOcr(app.log).catch((error) => app.log.error({ error }, 'OCR resume failed'));
-  void cleanupImportUploads();
+  // A second application node (e.g. the 360biji domestic instance) shares the
+  // same database. Only one node may run maintenance/backup schedules;
+  // per-request jobs still run on whichever node receives them.
+  const schedulerLeader = process.env.SCHEDULER_LEADER !== 'false';
+  if (!schedulerLeader) app.log.info('scheduler disabled on this node (SCHEDULER_LEADER=false)');
 
   // Daily backup around 03:00 local server time, plus a check every six hours.
   const scheduleBackup = () => {
@@ -555,31 +558,35 @@ async function start() {
       }
     }, Math.max(delay, 60_000)).unref();
   };
-  scheduleBackup();
-  setInterval(() => {
+  if (schedulerLeader) {
+    void resumePendingOcr(app.log).catch((error) => app.log.error({ error }, 'OCR resume failed'));
     void cleanupImportUploads();
-  }, 6 * 60 * 60 * 1000).unref();
-  const purgeTrash = () => {
-    void purgeExpiredTrash()
-      .then((result) => {
-        if (result.notes || result.folders || result.attachments) {
-          app.log.info(result, 'expired trash purged');
-        }
-      })
-      .catch((error) => app.log.error({ error }, 'trash purge failed'));
-  };
-  purgeTrash();
-  setInterval(purgeTrash, 6 * 60 * 60 * 1000).unref();
-  const cleanupOperational = () => {
-    void cleanupOperationalData()
-      .then((result) => app.log.info(result, 'operational data cleaned'))
-      .catch((error) => app.log.error({ error }, 'operational cleanup failed'));
-  };
-  cleanupOperational();
-  setInterval(cleanupOperational, 24 * 60 * 60 * 1000).unref();
-  setInterval(() => {
-    void runScheduledRestoreDrill().catch((error) => app.log.error({ error }, 'scheduled restore drill failed'));
-  }, 60 * 60 * 1000).unref();
+    scheduleBackup();
+    setInterval(() => {
+      void cleanupImportUploads();
+    }, 6 * 60 * 60 * 1000).unref();
+    const purgeTrash = () => {
+      void purgeExpiredTrash()
+        .then((result) => {
+          if (result.notes || result.folders || result.attachments) {
+            app.log.info(result, 'expired trash purged');
+          }
+        })
+        .catch((error) => app.log.error({ error }, 'trash purge failed'));
+    };
+    purgeTrash();
+    setInterval(purgeTrash, 6 * 60 * 60 * 1000).unref();
+    const cleanupOperational = () => {
+      void cleanupOperationalData()
+        .then((result) => app.log.info(result, 'operational data cleaned'))
+        .catch((error) => app.log.error({ error }, 'operational cleanup failed'));
+    };
+    cleanupOperational();
+    setInterval(cleanupOperational, 24 * 60 * 60 * 1000).unref();
+    setInterval(() => {
+      void runScheduledRestoreDrill().catch((error) => app.log.error({ error }, 'scheduled restore drill failed'));
+    }, 60 * 60 * 1000).unref();
+  }
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'shutting down');
