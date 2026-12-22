@@ -225,8 +225,8 @@ curl -fsS https://360note.com/health | jq .
 - 国内 Nginx 只允许 Cloudflare 网段和本机访问；证书由 certbot DNS-01 签发。
 - 国内节点 `SCHEDULER_LEADER=false`；备份/恢复接口代理到当前节点。
 - 附件已迁移到共享 S3；两个节点使用同一 Bucket。
-- **公网未切到国内节点**：境内运营商重置 SNI 为 `360biji.com` 的入站 TLS，Cloudflare 回源 525。当前 DNS 指向当前节点 `101.36.107.213`。
-- 如需国内节点对外，走 Cloudflare Tunnel（出站回源），不要再次直接指向境内 IP。
+- 公网入口是 **Cloudflare Tunnel**（`360biji-cf-tunnel.service`，Tunnel ID `23d29f91-dc82-47b7-94ea-2f4ec1696cf9`），DNS 为 CNAME 到 `cfargotunnel.com`；不要把 A 记录指回境内 IP（SNI 阻断，Cloudflare 525）。
+- Tunnel ingress 指向 `127.0.0.1:8081`（国内 Nginx），备份接口由 Nginx 代理到 `8788`。
 - 详细证据、Token 权限、验证和回滚见 [`DOMESTIC-360BIJI.md`](DOMESTIC-360BIJI.md)。
 
 ## 3. 首次管理员与初始数据

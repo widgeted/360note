@@ -8,8 +8,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 ### Changed
 
 - 国内节点 `106.54.39.248` 完成部署（应用、SSH 隧道、Nginx、Let's Encrypt 证书、共享 S3、`SCHEDULER_LEADER=false`）。
-- 公网 `360biji.com` 曾切到国内节点，约 15 分钟后 Cloudflare 回源稳定 525：境内运营商重置 SNI 为 `360biji.com` 的入站 TLS（同证书换 SNI 即正常，源站本机 hairpin 正常）。
-- 公网 `360biji.com` / `www.360biji.com` 已回滚到当前节点 `101.36.107.213`，Cloudflare Full (strict) 不变。
+- 公网 `360biji.com` 曾直接切到国内节点，约 15 分钟后 Cloudflare 回源稳定 525：境内运营商重置 SNI 为 `360biji.com` 的入站 TLS（同证书换 SNI 即正常，源站本机 hairpin 正常）。
+- 改为 **Cloudflare Tunnel**：国内节点 `cloudflared` 主动出站回源，DNS 为 CNAME 到 `23d29f91-dc82-47b7-94ea-2f4ec1696cf9.cfargotunnel.com`。
+- 国内 Nginx 增加 loopback 内部入口 `127.0.0.1:8081`，公共 location 抽到 `/etc/nginx/snippets/360biji-app.conf`，备份接口仍代理到当前节点。
 - 网站关于页、落地页、隐私政策和服务条款改为“两个域名共享账户/内容，登录状态与离线缓存按域名独立”，不再声称国内节点对外提供服务。
 - README / ARCHITECTURE / OPERATIONS / MEMORY 记录阻断证据与 Cloudflare Tunnel 方案。
 - 修复 CI E2E 批量替换用例的预览等待，并在 CI E2E 服务关闭 scheduler。

@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-12-22 · 360biji.com 改走 Cloudflare Tunnel（已上线）
+
+- 国内节点主动出站：`cloudflared`（`/usr/local/bin/cloudflared` 2026.12.2）+ `360biji-cf-tunnel.service`。
+- Tunnel `360biji`，ID `23d29f91-dc82-47b7-94ea-2f4ec1696cf9`，ingress → `http://127.0.0.1:8081`。
+- DNS：`360biji.com` / `www.360biji.com` CNAME → `23d29f91-dc82-47b7-94ea-2f4ec1696cf9.cfargotunnel.com`，代理开启。
+- 国内 Nginx 新增 loopback 入口 `127.0.0.1:8081`，公共配置抽到 `/etc/nginx/snippets/360biji-app.conf`；备份接口仍代理到 `8788`。
+- 验证：health/首页/资产/sw.js/offline/login/about/public config 200；备份接口 401（已代理）。
+- 注意：创建 Tunnel 用的账户级 Token 权限较宽，应在控制台删除；运行只需要 `/etc/cloudflared/tunnel.env` 的 Tunnel Token。
+
 ## 2026-12-22 · 360biji.com 国内节点回滚（运营商 SNI 阻断）
 
 - 国内节点部署完成，但公网切换后约 15 分钟开始稳定 525。

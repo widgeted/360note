@@ -491,13 +491,12 @@ attachments/<sha256>.bin  # 相同内容只存一份（备份内去重）
 
 ### 12.1 双域名节点（2026-12）
 
-- `360biji.com`：中文界面，Web 服务由当前节点提供，经 Cloudflare 代理。
+- `360biji.com`：中文界面，Web 服务由国内节点 `106.54.39.248` 提供，经 **Cloudflare Tunnel** 回源（`cloudflared` 主动出站，绕过境内入站 SNI 阻断）。
 - `360note.com`：英文界面，Web 服务由当前节点提供。
-- 两个域名共享同一 PostgreSQL 主库和同一 S3 附件/媒体 Bucket。
-- 国内节点 `106.54.39.248` 已部署（应用 + SSH 隧道 + Nginx + 证书），但**暂不对外**：境内运营商网络会重置 SNI 为 `360biji.com` 的入站 TLS，Cloudflare 回源返回 525。公网已回滚到当前节点。
+- 两个域名共享同一 PostgreSQL 主库和同一 S3 附件/媒体 Bucket；国内节点通过 SSH 加密隧道访问主库，备份接口代理到当前节点。
 - 国内节点 `SCHEDULER_LEADER=false`，不会重复执行自动备份、清理、OCR 恢复和恢复演练。
 - 登录状态、Cookie、PWA/IndexedDB 缓存按域名独立；账户、笔记、附件和团队空间仍然互通。
-- 当前没有数据库复制/双主；国内节点不是独立数据库。若要让国内节点对外，推荐 Cloudflare Tunnel（出站回源），见 `docs/DOMESTIC-360BIJI.md`。
+- 当前没有数据库复制/双主；国内节点不是独立数据库。不要把 A 记录直接指向境内 IP（SNI 阻断），详见 `docs/DOMESTIC-360BIJI.md`。
 
 ## 13. 备份/恢复演练与验证
 
