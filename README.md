@@ -143,6 +143,7 @@ npm run test:pwa    # 验证离线预缓存清单与构建契约
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 架构、数据模型、同步/冲突、安全、备份、导入导出 |
 | [`docs/MEMORY.md`](docs/MEMORY.md) | 当前状态、已知问题、重要决策 |
 | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | 部署、运维、备份恢复、升级、事故响应 |
+| [`docs/DOMESTIC-360BIJI.md`](docs/DOMESTIC-360BIJI.md) | 360biji.com 国内节点部署、Cloudflare 配置与回滚 |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 版本历史 |
 | [`docs/COREIX_PLAN.md`](docs/COREIX_PLAN.md) | 缤纷云 CoreIX 功能规划与验收 |
 | [`docs/SEO.md`](docs/SEO.md) | 搜索引擎提交与索引记录 |
