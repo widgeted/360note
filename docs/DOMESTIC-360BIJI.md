@@ -16,7 +16,7 @@
 - 国内 Nginx：`/etc/nginx/sites-available/360biji.com.conf`，已 reload。
 - 应用环境文件：`/etc/360note/360biji.env`（root:note360, 0640）。
 - 当前 `SCHEDULER_LEADER=false`：国内节点不会重复执行自动备份、整站备份、清理、OCR 恢复和恢复演练。
-- 附件/媒体继续写入当前共享 S3 Bucket；国内节点不依赖本机附件目录。
+- 附件/媒体继续写入当前共享 S3 Bucket；国内节点不依赖本机附件目录。部署前已把当前服务器上剩余 13 个本机附件迁移到 S3，生产库中已无 `storage_key NOT LIKE 's3:%'` 的附件。
 - 工作区备份、整站备份、备份恢复等文件接口通过 Nginx 代理到当前节点的 `8788`，避免国内节点读取不到当前服务器上的备份文件。
 - 当前国内 Nginx 使用自签名证书，且源站 ACL 只允许 Cloudflare 网段和本机访问；**在 DNS 切换前不要把 360biji 指向国内 IP 并使用 Full (strict)**，否则证书校验会失败。
 
@@ -126,7 +126,7 @@ Cloudflare IP 段会更新，需要定期对照：
 
 ## 尚未完成 / 注意事项
 
-- Cloudflare DNS/Origin Certificate/SSL 模式尚未切换（需要 API Token）。
+- Cloudflare DNS/Origin Certificate/SSL 模式尚未切换（需要 API Token）；当前公网 `360biji.com` 仍指向当前服务器，国内节点已就绪。
 - 当前国内 Nginx 使用自签名证书，只能配合 Cloudflare Full (not strict) 临时使用。
 - 国内实例 `OCR_ENABLED=false`；需要 OCR/PDF 时再安装 tesseract/pdftotext/Chromium 并开启。
 - 两个域名分别登录；`__Host-` Cookie 和 PWA 缓存按域名隔离。
