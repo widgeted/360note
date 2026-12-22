@@ -3,6 +3,18 @@
 All notable changes to 360note are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] — 2026-12-22
+
+### Changed
+
+- `360biji.com` Web 服务切换到国内节点 `106.54.39.248`，经 Cloudflare 代理；`360note.com` 继续当前节点。
+- 两个节点共享同一 PostgreSQL 主库和 S3 附件/媒体 Bucket；国内节点通过 SSH 加密隧道访问主库，备份接口代理到当前节点。
+- 国内节点 `SCHEDULER_LEADER=false`，避免重复备份/清理/恢复演练。
+- 当前服务器剩余本机附件已迁移到 S3；生产库本机附件数为 0。
+- Cloudflare DNS 已切换，SSL 为 Full (strict)，Let's Encrypt 证书由 DNS-01 签发。
+- 网站关于页、落地页、隐私政策和服务条款补充双节点说明；README 增加部署拓扑。
+- 修复 CI E2E 批量替换用例的预览等待，并在 CI E2E 服务关闭 scheduler。
+
 ## [0.5.0] — 2026-12-20
 
 稳定性与日常体验批次：流式备份/导出、可靠 PWA 离线、批量整理与可撤销替换、保存视图、命中解释、分享快照与评论/分享管理、可移植 CI 门禁。

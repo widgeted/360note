@@ -6,6 +6,16 @@
 
 ---
 
+## 2026-12-22 · 360biji.com 国内节点上线（Phase 1）
+
+- 国内节点 `106.54.39.248`，项目 `/www/wwwroot/360biji.com`，服务 `360biji.service`，隧道 `360biji-tunnel.service`。
+- 当前主库唯一；国内节点通过 SSH 隧道连接 `5433 -> 当前 5432`，备份接口 `8788 -> 当前 8787`。
+- 国内 Nginx 只允许 Cloudflare 网段和本机；Cloudflare DNS 已切到国内节点，SSL Full (strict)，Let's Encrypt 证书由 DNS-01 签发。
+- 国内节点 `SCHEDULER_LEADER=false`；附件已全部迁移到共享 S3（生产库本机附件数 0）。
+- 两个域名共享账户/笔记/附件；登录状态、Cookie、PWA 缓存按域名独立；分享链接按创建域名生成。
+- 当前公网 `360biji.com` 已指向国内节点；`360note.com` 仍当前节点；两个 health 均 200。
+- 详细文档：`docs/DOMESTIC-360BIJI.md`。
+
 ## 2026-12-20 · 稳定性、离线、批量整理与发布边界（0.5.0）
 
 ### 背景与发现

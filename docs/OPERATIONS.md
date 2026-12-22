@@ -218,6 +218,15 @@ curl -fsS https://360note.com/health | jq .
 
 ---
 
+## 2.10 360biji.com 国内节点（2026-12）
+
+- 国内节点：`106.54.39.248`，项目 `/www/wwwroot/360biji.com`，服务 `360biji.service`。
+- 数据库/API 隧道：`360biji-tunnel.service`，只转发 `5433 -> 当前 5432` 和 `8788 -> 当前 8787`。
+- 国内 Nginx 只允许 Cloudflare 网段和本机访问；Cloudflare DNS 已指向国内节点，SSL 为 Full (strict)，证书由 certbot DNS-01 签发。
+- 国内节点 `SCHEDULER_LEADER=false`；备份/恢复接口代理到当前节点。
+- 附件已迁移到共享 S3；两个节点使用同一 Bucket。
+- 详细步骤、Cloudflare Token 权限、验证和回滚见 [`DOMESTIC-360BIJI.md`](DOMESTIC-360BIJI.md)。
+
 ## 3. 首次管理员与初始数据
 
 首个注册账户会成为实例管理员。
