@@ -7,12 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Changed
 
-- `360biji.com` Web 服务切换到国内节点 `106.54.39.248`，经 Cloudflare 代理；`360note.com` 继续当前节点。
-- 两个节点共享同一 PostgreSQL 主库和 S3 附件/媒体 Bucket；国内节点通过 SSH 加密隧道访问主库，备份接口代理到当前节点。
-- 国内节点 `SCHEDULER_LEADER=false`，避免重复备份/清理/恢复演练。
-- 当前服务器剩余本机附件已迁移到 S3；生产库本机附件数为 0。
-- Cloudflare DNS 已切换，SSL 为 Full (strict)，Let's Encrypt 证书由 DNS-01 签发。
-- 网站关于页、落地页、隐私政策和服务条款补充双节点说明；README 增加部署拓扑。
+- 国内节点 `106.54.39.248` 完成部署（应用、SSH 隧道、Nginx、Let's Encrypt 证书、共享 S3、`SCHEDULER_LEADER=false`）。
+- 公网 `360biji.com` 曾切到国内节点，约 15 分钟后 Cloudflare 回源稳定 525：境内运营商重置 SNI 为 `360biji.com` 的入站 TLS（同证书换 SNI 即正常，源站本机 hairpin 正常）。
+- 公网 `360biji.com` / `www.360biji.com` 已回滚到当前节点 `101.36.107.213`，Cloudflare Full (strict) 不变。
+- 网站关于页、落地页、隐私政策和服务条款改为“两个域名共享账户/内容，登录状态与离线缓存按域名独立”，不再声称国内节点对外提供服务。
+- README / ARCHITECTURE / OPERATIONS / MEMORY 记录阻断证据与 Cloudflare Tunnel 方案。
 - 修复 CI E2E 批量替换用例的预览等待，并在 CI E2E 服务关闭 scheduler。
 
 ## [0.5.0] — 2026-12-20

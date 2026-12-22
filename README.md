@@ -99,12 +99,13 @@ curl -fsS https://360note.com/health
 
 ## 双域名部署拓扑
 
-- `360biji.com`：中文界面，Web 服务由国内节点 `106.54.39.248` 提供，经 Cloudflare 代理。
+- `360biji.com`：中文界面，Web 服务由当前节点提供，经 Cloudflare 代理。
 - `360note.com`：英文界面，Web 服务由当前节点提供。
-- 两个节点共享同一 PostgreSQL 主库和同一 S3 附件/媒体 Bucket；国内节点通过 SSH 加密隧道访问主库，备份接口代理到当前节点。
-- 国内节点设置 `SCHEDULER_LEADER=false`，自动备份、清理、OCR 恢复和恢复演练只由当前节点执行。
+- 两个域名共享同一 PostgreSQL 主库和同一 S3 附件/媒体 Bucket。
+- 国内节点 `106.54.39.248` 已部署（应用 + SSH 隧道 + Nginx + 证书），但**暂不对外**：境内运营商会重置 SNI 为 `360biji.com` 的入站 TLS，Cloudflare 回源会得到 525。公网已回滚到当前节点。
+- 国内节点设置 `SCHEDULER_LEADER=false`，不会重复执行自动备份、清理、OCR 恢复和恢复演练。
 - 两个域名的登录状态、Cookie 和 PWA/IndexedDB 缓存按域名独立；账户、笔记、附件和团队空间仍然互通。
-- 详细部署、Cloudflare DNS/TLS、验证与回滚步骤见 [`docs/DOMESTIC-360BIJI.md`](docs/DOMESTIC-360BIJI.md)。
+- 详细部署、运营商阻断证据、Cloudflare Tunnel 方案与回滚步骤见 [`docs/DOMESTIC-360BIJI.md`](docs/DOMESTIC-360BIJI.md)。
 
 ## 邮件配置
 

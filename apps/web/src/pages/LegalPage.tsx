@@ -31,7 +31,7 @@ function PrivacyZh() {
       <div className="legal-date">生效日期：2026 年 11 月 8 日 · 适用于 360note.com、360biji.com 及其 www 子域名</div>
       <div className="prose">
         <p>360note（中文名“360笔记”）的设计原则是：只收集让服务正常工作所必需的数据，并且让你随时能够带走或删除它。这份政策用直白的语言说明我们做什么、不做什么。360biji.com 是中文版，360note.com 是英文版，两者使用同一套账户与内容。</p>
-        <p><strong>服务节点：</strong>360biji.com 的 Web 服务由国内节点提供，360note.com 由当前节点提供。两个节点共享同一主数据库和对象存储；国内节点通过加密隧道访问主数据库。登录状态、Cookie 与离线缓存按域名独立，账户和内容仍然互通。备份与恢复由当前节点提供。</p>
+        <p><strong>服务节点：</strong>360biji.com 与 360note.com 共享同一主数据库和对象存储，账户、笔记、附件与团队空间互通。两个域名分别提供中英文界面，登录状态、Cookie 与离线缓存按域名独立；备份与恢复由同一套服务提供。</p>
 
         <h2>1. 我们收集什么</h2>
         <ul>
@@ -103,7 +103,7 @@ function PrivacyEn() {
       <div className="legal-date">Effective November 8, 2026 · Applies to 360note.com, 360biji.com and their www subdomains</div>
       <div className="prose">
         <p>360note (360笔记 in Chinese) collects only what is necessary to run the service, and makes it easy for you to take your data out or delete it. 360note.com is the English edition and 360biji.com is the Chinese edition; both share one account system and one content store.</p>
-        <p><strong>Service nodes:</strong> 360biji.com is served by a domestic node and 360note.com by the current node. Both nodes share the same primary database and object storage; the domestic node reaches the primary database through an encrypted tunnel. Login sessions, cookies and offline caches are separate per domain, while accounts and content remain shared. Backups and restores are provided by the current node.</p>
+        <p><strong>Service nodes:</strong> 360biji.com and 360note.com share the same primary database and object storage, so accounts, notes, attachments and team spaces are shared. The two domains serve Chinese and English interfaces respectively; login sessions, cookies and offline caches are separate per domain. Backups and restores are provided by the same service.</p>
         <h2>What we collect</h2>
         <ul>
           <li><strong>Account data:</strong> email, display name, scrypt password hash, email verification records, timestamps.</li>
@@ -142,7 +142,7 @@ function TermsZh() {
       <div className="prose">
         <p>欢迎使用 360note（中文名“360笔记”）。使用本服务即表示你同意以下条款。如果你不同意，请不要创建账户或继续使用。</p>
         <h2>1. 服务内容</h2>
-        <p>360note 是一个笔记、知识整理与发布服务，提供编辑、组织、搜索、同步、分享、导出与备份等能力。360biji.com 提供中文界面，360note.com 提供英文界面，两者共享账户与内容。360biji.com 的 Web 服务由国内节点提供，360note.com 由当前节点提供；两个节点共享同一主数据库与对象存储，登录状态和离线缓存按域名独立。服务可能随版本迭代增加、调整或移除功能；重要变化会在应用内说明。</p>
+        <p>360note 是一个笔记、知识整理与发布服务，提供编辑、组织、搜索、同步、分享、导出与备份等能力。360biji.com 提供中文界面，360note.com 提供英文界面，两者共享账户与内容。两个域名共享同一主数据库与对象存储，登录状态和离线缓存按域名独立。服务可能随版本迭代增加、调整或移除功能；重要变化会在应用内说明。</p>
         <h2>2. 账户</h2>
         <ul>
           <li>你需要提供有效的邮箱地址与足够强的密码，并通过邮箱验证码完成注册，对账户下的活动负责。</li>
@@ -185,7 +185,7 @@ function TermsEn() {
       <div className="prose">
         <p>By using 360note you agree to these terms. If you do not agree, do not create an account.</p>
         <h2>The service</h2>
-        <p>360note provides note-taking, organization, search, sync, sharing, export and backup. 360note.com is the English edition and 360biji.com is the Chinese edition; both share accounts and content. 360biji.com is served by a domestic node and 360note.com by the current node; both share the same primary database and object storage, while login sessions and offline caches are separate per domain. Features may change over time; material changes will be announced in-app.</p>
+        <p>360note provides note-taking, organization, search, sync, sharing, export and backup. 360note.com is the English edition and 360biji.com is the Chinese edition; both share accounts and content. Both domains share the same primary database and object storage, while login sessions and offline caches are separate per domain. Features may change over time; material changes will be announced in-app.</p>
         <h2>Accounts</h2>
         <ul>
           <li>Provide a valid email and a strong password, and verify the email with a one-time code when you register. You are responsible for activity in your account.</li>

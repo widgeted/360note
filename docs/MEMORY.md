@@ -6,6 +6,14 @@
 
 ---
 
+## 2026-12-22 · 360biji.com 国内节点回滚（运营商 SNI 阻断）
+
+- 国内节点部署完成，但公网切换后约 15 分钟开始稳定 525。
+- 证据：外部 `SNI=360biji.com` 被 RST；`SNI=www.baidu.com`/随机域名/无 SNI 正常；源站私网 hairpin 正常；同一张 Let's Encrypt 证书。
+- 结论：境内运营商对 `360biji.com` 的入站 TLS 做 SNI 阻断（无 ICP）。
+- 处理：A 记录回滚到 `101.36.107.213`；国内节点保留但不对外；后续如要对外走 Cloudflare Tunnel。
+- 网站文案与文档已同步修正，不再声称国内节点对外提供服务。
+
 ## 2026-12-22 · 360biji.com 国内节点上线（Phase 1）
 
 - 国内节点 `106.54.39.248`，项目 `/www/wwwroot/360biji.com`，服务 `360biji.service`，隧道 `360biji-tunnel.service`。
